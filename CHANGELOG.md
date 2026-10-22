@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CI workflow (`.github/workflows/ci.yml`) runs formatting, Clippy, and the test suite on every push and pull request.
 - `install.sh` installs the fork and links it into `/usr/local/bin`, so
   `sudo amdtop` works. `sudo` resets `PATH` to the sudoers `secure_path`,
   which excludes `~/.cargo/bin`, so a per-user `cargo install` alone makes the
@@ -73,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the graph labels.
 - `Esc` is now a two-stage key: it clears the process sort first and only
   quits when there is nothing left to cancel.
+
+### Fixed
+
+- Reap the spawned test process in every code path (`zombie_processes` Clippy lint).
 
 ## [0.2.6] - 2026-07-23
 

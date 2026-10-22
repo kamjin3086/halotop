@@ -10,7 +10,13 @@ Use RED/GREEN TDD for every new feature and bug fix:
 2. **GREEN:** Make the smallest production-code change that satisfies the behavior, then rerun the focused test and confirm that it passes.
 3. **REFACTOR:** Improve the implementation as needed while keeping the tests green.
 
-Add regression and edge-case coverage appropriate to the change. Before considering work complete, run the full test suite plus the repository's formatting and lint checks. If hardware or terminal behavior cannot be tested directly, first extract and test the deterministic logic, then record the relevant integration or manual validation.
+Add regression and edge-case coverage appropriate to the change. Before considering work complete, run all three checks locally (the same commands CI runs):
+
+```bash
+cargo fmt --all --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-targets --all-features
+``` If hardware or terminal behavior cannot be tested directly, first extract and test the deterministic logic, then record the relevant integration or manual validation.
 
 ## Git hygiene
 

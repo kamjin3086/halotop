@@ -158,8 +158,10 @@ mod tests {
         }
         if !exited {
             let _ = child.kill();
-            let _ = child.wait();
         }
+        // Reap in every path: `try_wait` already collected the status, and a
+        // second `wait` just returns it, so this is safe for both branches.
+        let _ = child.wait();
         assert!(exited, "sleep should exit after SIGTERM");
     }
 
