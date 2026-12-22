@@ -244,6 +244,8 @@ fn handle_key(app: &mut App, key: KeyEvent) -> io::Result<bool> {
             KeyCode::Char('m') => app.set_proc_sort(processes::SortKey::Mem),
             KeyCode::Char('c') => app.set_proc_sort(processes::SortKey::Cpu),
             KeyCode::Char('g') => app.set_proc_sort(processes::SortKey::Gtt),
+            KeyCode::Char('s') => app.cycle_skin(true)?,
+            KeyCode::Char('S') => app.cycle_skin(false)?,
             KeyCode::Char('t') => app.cycle_theme(true)?,
             KeyCode::Char('T') => app.cycle_theme(false)?,
             KeyCode::Char('b') => app.cycle_block(true)?,

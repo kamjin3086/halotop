@@ -15,13 +15,15 @@ use crate::gauge;
 use crate::theme::SectionBox;
 
 mod chrome;
-use chrome::{draw_footer, draw_header};
 mod cpu;
 mod detail;
 mod gpu;
 mod kill;
 mod npu;
 mod processes;
+mod skin;
+mod skins;
+pub use skin::SkinKind;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -29,43 +31,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f.render_widget(Block::default().style(Style::default().bg(bg)), area);
     }
 
-    let collapsed = app.is_collapsed(Section::Npu);
-    let npu_rows = if !app.has_npu {
-        0
-    } else if collapsed {
-        1
-    } else {
-        let contexts = npu::npu_ctx_count(app);
-        if contexts == 0 {
-            4
-        } else {
-            7 + contexts.min(6) as u16
-        }
-    };
-    let panels = Dashboard::new(
-        area,
-        app.cpu.cores.len(),
-        app.gpus.len(),
-        npu_rows,
-        app.is_collapsed(Section::Cpu),
-        app.is_collapsed(Section::Gpu),
-    );
-    draw_header(f, panels.header, app);
-    cpu::draw(f, panels.cpu, app);
-    cpu::draw_memory(f, panels.mem, app);
-    cpu::draw_core_grid(f, panels.cores, app, panels.cores.width);
-    gpu::draw(f, panels.gpu, app);
-    if app.has_npu {
-        npu::draw(f, panels.npu, app);
-    }
-    processes::draw(f, panels.processes, app);
-    draw_footer(f, panels.footer, app);
+    skin::strategy(app.skin).draw(f, area, app);
 
     if app.help {
         chrome::help(f, area, app);
     }
-    // Modal last so it covers everything. Cloned because `draw` also reads
-    // `&App` while the prompt lives in it.
+    // Modal last so it covers everything, including all skin chrome.
     if let Some(target) = app.kill_prompt.clone() {
         kill::draw(f, area, app, &target);
     }

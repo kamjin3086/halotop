@@ -20,6 +20,9 @@ pub struct CollapseState {
     /// state files loadable.
     #[serde(default)]
     pub theme: String,
+    /// Persisted presentation strategy; empty/missing keeps classic mode.
+    #[serde(default)]
+    pub skin: String,
     /// Persisted gauge block-style index.
     #[serde(default)]
     pub block_style: usize,
@@ -44,6 +47,7 @@ impl Default for CollapseState {
             npu_expanded: false,
             processes: false,
             theme: String::new(),
+            skin: String::new(),
             block_style: 0,
             proc_sort: "total".into(),
             proc_all: true,
@@ -149,6 +153,21 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert!(restored.npu_expanded);
         assert!(restored.proc_sort.is_empty());
+    }
+
+    #[test]
+    fn skin_preference_round_trips_and_old_files_default_to_empty() {
+        let old: super::CollapseState =
+            serde_json::from_str(r#"{"cpu":false,"gpu":false,"npu":false,"processes":false}"#)
+                .unwrap();
+        assert!(old.skin.is_empty());
+        let chosen = super::CollapseState {
+            skin: "cards".into(),
+            ..Default::default()
+        };
+        let restored: super::CollapseState =
+            serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+        assert_eq!(restored.skin, "cards");
     }
 
     #[test]

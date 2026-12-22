@@ -17,6 +17,7 @@ use crate::history::History;
 use crate::kill::{self, KillTarget};
 use crate::processes::{self, GpuProc, ProcDetail, ProcRow, ProcessCpuSampler, SortKey};
 use crate::theme::{DEFAULT_THEME, Theme};
+use crate::ui::SkinKind;
 
 const HISTORY_CAPACITY: usize = 80;
 /// How long a one-line action result stays in the panel title.
@@ -101,6 +102,7 @@ pub struct App {
     pub npu_info: Option<NpuInfo>,
     pub has_npu: bool,
     pub theme: Theme,
+    pub skin: SkinKind,
     pub theme_name: String,
     pub themes: Vec<String>,
     pub block_style: usize,
@@ -149,6 +151,7 @@ impl App {
         } else {
             collapse.theme.clone()
         };
+        let skin = SkinKind::from_id(&collapse.skin).unwrap_or(SkinKind::Classic);
         let theme = Theme::load(&theme_name);
         let block_style = collapse.block_style % crate::gauge::BLOCK_STYLES.len();
         let proc_sort = SortKey::from_id(&collapse.proc_sort);
@@ -178,6 +181,7 @@ impl App {
             hist_cores: Default::default(),
             npu_info,
             has_npu,
+            skin,
             theme,
             theme_name,
             themes: Theme::list_available(),
@@ -223,6 +227,21 @@ impl App {
         self.npu_info = npu_info;
         self.has_npu = self.npu_info.is_some();
         let _ = self.process_index_sender.send(process_device_paths);
+    }
+
+    /// Cycle presentation strategies without changing collection or input state.
+    pub fn cycle_skin(&mut self, forward: bool) -> std::io::Result<()> {
+        self.skin = self.skin.next(forward);
+        self.collapse.skin = self.skin.id().to_string();
+        // A skin brings its intended palette; theme cycling remains independent.
+        self.theme_name = self.skin.default_theme().to_string();
+        self.theme = Theme::load(&self.theme_name);
+        self.collapse.theme = self.theme_name.clone();
+        self.save_state()
+    }
+
+    pub fn skin_name(&self) -> &'static str {
+        self.skin.label()
     }
 
     pub fn cycle_theme(&mut self, forward: bool) -> std::io::Result<()> {

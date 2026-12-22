@@ -33,6 +33,8 @@ pub(super) fn draw_header(f: &mut Frame, area: Rect, app: &App) {
         .add_modifier(Modifier::BOLD);
     let text = Style::default().fg(app.theme.graph_text());
     let mut line = Line::from(Span::styled(" amdtop  ", accent));
+    line.spans
+        .push(Span::styled(format!("{}  ", app.skin_name()), text));
     if app.paused {
         line.spans.push(Span::styled("PAUSED  ", accent));
     }
@@ -96,6 +98,7 @@ pub(super) fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     } else {
         let shortcuts = [
             ("?", "help"),
+            ("s", "skin"),
             ("/", "search"),
             ("m/c/g", "RSS/CPU/GTT"),
             ("G", "group"),
@@ -146,8 +149,13 @@ pub(super) fn help(f: &mut Frame, area: Rect, app: &App) {
         ("p", "Pause or resume sampling".into()),
         ("Tab Space", "Next section · fold or expand".into()),
         (
-            "t/T b/B",
-            format!("Theme {} · bars {}", app.theme_name, app.block_style_name()),
+            "s/S t/T b/B",
+            format!(
+                "Skin {} · theme {} · bars {}",
+                app.skin_name(),
+                app.theme_name,
+                app.block_style_name()
+            ),
         ),
         ("r q", "Refresh devices · quit".into()),
         (
