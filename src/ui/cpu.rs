@@ -10,13 +10,73 @@ use crate::theme::{SectionBox, UtilKind};
 
 use super::{render_bar, section_block};
 
-const CPU_VALUE_WIDTH: usize = 15;
+use super::processes::fmt_kib;
+
+fn rate(kib: u64) -> String {
+    if kib < 1024 {
+        format!("{kib}K/s")
+    } else {
+        format!("{:.1}M/s", kib as f64 / 1024.0)
+    }
+}
+
+fn breakdown(app: &App) -> Vec<Line<'static>> {
+    let m = &app.mem;
+    let activity = &m.activity;
+    let key = Style::default().fg(app.theme.proc_misc());
+    let value = Style::default().fg(app.theme.main_fg());
+    let metrics = |fields: Vec<(&'static str, String)>| {
+        Line::from(
+            fields
+                .into_iter()
+                .flat_map(|(label, text)| {
+                    [
+                        Span::styled(label, key),
+                        Span::styled(format!(" {text}  "), value),
+                    ]
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut lines = vec![metrics(vec![
+        ("avail", fmt_kib(m.available())),
+        ("shared", fmt_kib(m.shared_kb)),
+        ("cache", fmt_kib(m.cached_kb)),
+        ("dirty", fmt_kib(m.dirty_kb)),
+    ])];
+    let mounts: Vec<_> = [("/tmp", activity.tmp), ("/dev/shm", activity.shm)]
+        .into_iter()
+        .filter_map(|(path, usage)| {
+            let (used, total) = usage?;
+            Some((
+                path,
+                format!("{}/{}", fmt_kib(Some(used)), fmt_kib(Some(total))),
+            ))
+        })
+        .collect();
+    if !mounts.is_empty() {
+        let mut line = metrics(mounts);
+        line.spans.push(Span::styled("tmpfs", key));
+        lines.push(line);
+    }
+    let psi = activity
+        .psi10
+        .map_or_else(|| "-".into(), |p| format!("{p:.2}%"));
+    let (incoming, outgoing) = activity
+        .swap_kbps
+        .map_or_else(|| ("-".into(), "-".into()), |(i, o)| (rate(i), rate(o)));
+    lines.push(metrics(vec![
+        ("PSI10", psi),
+        ("swap in", incoming),
+        ("out", outgoing),
+    ]));
+    lines
+}
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let title = format!("CPU  {}", short_model(&app.cpu_model));
 
-    // Frequency/temp/power/load ride along in the box title instead of
-    // spending a whole content row on them.
+    // Keep load in the body: long CPU names must not push it off screen.
     let cpu_sensors = app
         .active_apps()
         .find(|app| app.device_info.is_apu)
@@ -34,136 +94,117 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let package_power = cpu_sensors
         .and_then(|sensors| sensors.average_power.as_ref())
         .map(|power| power.value);
-    let stats = Line::from(vec![
-        Span::styled(
+    let mut stats = Vec::new();
+    if freq > 0 {
+        stats.push(Span::styled(
             format!(" {:.2} GHz ", f64::from(freq) / 1000.0),
             Style::default().fg(app.theme.clock()),
-        ),
-        Span::styled(
-            format!(
-                " {} ",
-                tctl.map_or_else(|| "—".into(), |temp| format!("{}°C", temp / 1000))
-            ),
+        ));
+    }
+    if let Some(temp) = tctl {
+        stats.push(Span::styled(
+            format!(" {}°C ", temp / 1000),
             Style::default().fg(app.theme.temp().sample(0.6)),
-        ),
-        Span::styled(
-            format!(
-                " {} ",
-                package_power.map_or_else(|| "—".into(), |watts| format!("{watts}W"))
-            ),
+        ));
+    }
+    if let Some(watts) = package_power {
+        stats.push(Span::styled(
+            format!(" {watts}W "),
             Style::default().fg(app.theme.power()),
-        ),
-        Span::styled(
-            format!(
-                " load {:.2} {:.2} {:.2} ",
-                app.mem.load1, app.mem.load5, app.mem.load15
-            ),
-            Style::default().fg(app.theme.graph_text()),
-        ),
-    ]);
-
-    let block = section_block(app, Section::Cpu, &title, SectionBox::Cpu).title_top(stats);
+        ));
+    }
+    let block =
+        section_block(app, Section::Cpu, &title, SectionBox::Cpu).title_top(Line::from(stats));
     let inner = block.inner(area);
     f.render_widget(block, area);
-
-    if app.is_collapsed(Section::Cpu) {
-        let line = Line::from(vec![
-            Span::styled(
-                app.cpu
-                    .cpu_percent
-                    .map_or_else(|| app.cpu.status().to_owned(), |p| format!(" {p:>3.0}% ")),
-                Style::default().fg(app
-                    .theme
-                    .util_color(app.cpu.cpu_percent.unwrap_or_default(), UtilKind::Cpu)),
-            ),
-            Span::styled(
-                format!(
-                    "load {:.2} {:.2} {:.2}  ",
-                    app.mem.load1, app.mem.load5, app.mem.load15
-                ),
-                Style::default().fg(app.theme.graph_text()),
-            ),
-            Span::styled(
-                format!(
-                    "MEM {:.1}G/{:.0}G  SWP {:.1}G/{:.0}G",
-                    app.mem.mem_used_gb(),
-                    app.mem.mem_total_gb(),
-                    app.mem.swap_used_gb(),
-                    app.mem.swap_total_gb()
-                ),
-                Style::default().fg(app.theme.proc_misc()),
-            ),
-        ]);
-        f.render_widget(Paragraph::new(line), inner);
+    let m = &app.mem;
+    let pct = app.cpu.cpu_percent;
+    let idle = pct.map_or_else(
+        || app.cpu.status().to_owned(),
+        |p| format!("idle {:.0}%", 100.0 - p),
+    );
+    if inner.height <= 1 {
+        let usage = pct.map_or(String::new(), |p| format!("{p:.0}% "));
+        f.render_widget(
+            Paragraph::new(format!(
+                "{usage}{idle}  {}  avail {}  SWP {}",
+                m.load_text(),
+                fmt_kib(m.available()),
+                if m.has_swap_info {
+                    format!("{:.0}%", m.swap_used_pct())
+                } else {
+                    "-".into()
+                }
+            ))
+            .style(Style::default().fg(app.theme.graph_text())),
+            inner,
+        );
         return;
     }
-
     let w = inner.width as usize;
-    let rl = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1), // CPU bar
-            Constraint::Length(1), // MEM + SWP side by side
-            Constraint::Min(1),    // per-core grid
-        ])
-        .split(inner);
-
-    // CPU aggregate bar (reserve same value field as MEM/SWP so tracks align)
-    f.render_widget(
-        Paragraph::new(render_bar(
-            app,
-            gauge::Bar::new("CPU", app.cpu.cpu_percent, w, Kind::Cpu)
-                .with_value("", CPU_VALUE_WIDTH),
-        )),
-        rl[0],
+    let mut lines = vec![render_bar(
+        app,
+        gauge::Bar::new("CPU", pct, w, Kind::Cpu).with_value(&idle, 15),
+    )];
+    let mut load = Line::from(Span::styled(
+        format!("{}  ", m.load_text()),
+        Style::default().fg(app.theme.graph_text()),
+    ));
+    if let Some(graph) = app
+        .hist_cpu
+        .braille_graph(w.saturating_sub(load.width()), 1, app.theme.cpu())
+        .pop()
+    {
+        load.spans.extend(graph.spans);
+    }
+    lines.push(load);
+    let ram = if m.available().is_some() {
+        format!("{} / {}", fmt_gb(m.mem_used_gb()), fmt_gb(m.mem_total_gb()))
+    } else {
+        "-".into()
+    };
+    let swap = if !m.has_swap_info {
+        "-".into()
+    } else if m.swap_total_kb == 0 {
+        "off".into()
+    } else {
+        format!(
+            "{} / {}",
+            fmt_gb(m.swap_used_gb()),
+            fmt_gb(m.swap_total_gb())
+        )
+    };
+    let compact = inner.height < 7;
+    let width = if compact { w.saturating_sub(2) / 2 } else { w };
+    let mut mem_line = render_bar(
+        app,
+        gauge::Bar::new(
+            "RAM",
+            m.available().map(|_| m.mem_used_pct()),
+            width,
+            Kind::Mem,
+        )
+        .with_value(&ram, 15),
     );
-
-    // MEM + SWP share one row: half a bar each is still plenty to see a trend,
-    // and it buys a row for the process table.
-    let halves = Layout::default()
-        .direction(Direction::Horizontal)
-        .spacing(2)
-        .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
-        .split(rl[1]);
-    let mem_val = format!(
-        "{} / {}",
-        fmt_gb(app.mem.mem_used_gb()),
-        fmt_gb(app.mem.mem_total_gb())
+    let swp_line = render_bar(
+        app,
+        gauge::Bar::new(
+            "SWP",
+            m.has_swap_info.then(|| m.swap_used_pct()),
+            width,
+            Kind::Mem,
+        )
+        .with_value(&swap, 15),
     );
-    f.render_widget(
-        Paragraph::new(render_bar(
-            app,
-            gauge::Bar::new(
-                "MEM",
-                Some(app.mem.mem_used_pct()),
-                halves[0].width as usize,
-                Kind::Mem,
-            )
-            .with_value(&mem_val, CPU_VALUE_WIDTH),
-        )),
-        halves[0],
-    );
-    let swp_val = format!(
-        "{} / {}",
-        fmt_gb(app.mem.swap_used_gb()),
-        fmt_gb(app.mem.swap_total_gb())
-    );
-    f.render_widget(
-        Paragraph::new(render_bar(
-            app,
-            gauge::Bar::new(
-                "SWP",
-                Some(app.mem.swap_used_pct()),
-                halves[1].width as usize,
-                Kind::Mem,
-            )
-            .with_value(&swp_val, CPU_VALUE_WIDTH),
-        )),
-        halves[1],
-    );
-
-    // per-core grid (btop-style)
-    draw_core_grid(f, rl[2], app, inner.width);
+    if compact {
+        mem_line.spans.push(Span::raw("  "));
+        mem_line.spans.extend(swp_line.spans);
+        lines.push(mem_line);
+    } else {
+        lines.extend([mem_line, swp_line]);
+    }
+    lines.extend(breakdown(app));
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 /// Grid dimensions. A core cell needs about 24 columns before the bar gets
@@ -181,7 +222,7 @@ pub(super) fn grid_dimensions(n: usize, width: u16) -> (usize, usize) {
     (cols, rows)
 }
 
-fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
+pub(super) fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
     let n = app.cpu.cores.len();
     if n == 0 || area.height == 0 {
         return;

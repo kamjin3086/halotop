@@ -38,13 +38,13 @@ impl SortKey {
     pub const ALL: [SortKey; 9] = [
         SortKey::Total,
         SortKey::Mem,
+        SortKey::Cpu,
         SortKey::Swap,
         SortKey::Vram,
         SortKey::Gtt,
         SortKey::Gfx,
         SortKey::Compute,
         SortKey::Dma,
-        SortKey::Cpu,
     ];
 
     fn index(self) -> usize {
@@ -1072,14 +1072,14 @@ Threads:\t37
         }
 
         assert_eq!(seen, SortKey::ALL.to_vec());
-        assert_eq!(SortKey::Cpu.next_column(), SortKey::Total);
+        assert_eq!(SortKey::Dma.next_column(), SortKey::Total);
     }
 
     #[test]
     fn left_arrow_cycles_backwards_and_wraps_to_the_last_column() {
-        assert_eq!(SortKey::Total.prev_column(), SortKey::Cpu);
+        assert_eq!(SortKey::Total.prev_column(), SortKey::Dma);
         assert_eq!(SortKey::Mem.prev_column(), SortKey::Total);
-        assert_eq!(SortKey::Cpu.prev_column(), SortKey::Dma);
+        assert_eq!(SortKey::Cpu.prev_column(), SortKey::Mem);
         // stepping left then right returns to where we started
         for key in SortKey::ALL {
             assert_eq!(key.prev_column().next_column(), key);

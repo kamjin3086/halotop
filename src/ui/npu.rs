@@ -11,40 +11,51 @@ use crate::theme::{SectionBox, UtilKind};
 use super::{render_bar, section_block};
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
+    let npu = app.npu_info.as_ref();
+    let fdinfo_supported = npu.is_some_and(|n| n.fdinfo_supported);
+    if area.height <= 1 {
+        let style = Style::default()
+            .fg(if app.section == Section::Npu {
+                app.theme.hi_fg()
+            } else {
+                app.theme.title()
+            })
+            .add_modifier(Modifier::BOLD);
+        let name = npu.map_or("XDNA", |n| n.name.trim_start_matches("NPU "));
+        let mut spans = vec![Span::styled(format!(" ▸ NPU  {name}  "), style)];
+        if fdinfo_supported {
+            let pct = app.hist_npu.latest();
+            let memory = app
+                .active_apps()
+                .flat_map(|a| &a.stat.xdna_fdinfo.proc_usage)
+                .map(|p| p.usage.total_memory)
+                .sum::<u64>();
+            spans.push(Span::styled(
+                format!("{pct}%"),
+                Style::default().fg(app.theme.util_color(pct as f64, UtilKind::Npu)),
+            ));
+            spans.push(Span::styled(
+                format!(
+                    "   clients {}   {}",
+                    npu_ctx_count(app),
+                    super::processes::fmt_kib(Some(memory))
+                ),
+                Style::default().fg(app.theme.proc_misc()),
+            ));
+        } else {
+            spans.push(Span::styled(
+                "telemetry unavailable",
+                Style::default().fg(app.theme.inactive_fg()),
+            ));
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
     let block = section_block(app, Section::Npu, "NPU", SectionBox::Npu);
     let inner = block.inner(area);
     f.render_widget(block, area);
-
-    let npu = app.npu_info.as_ref();
-    let fdinfo_supported = npu.is_some_and(|n| n.fdinfo_supported);
-
-    // An idle NPU does not need four identity lines plus an empty context
-    // table; one summary line and the gauge are enough.
-    if !app.is_collapsed(Section::Npu) && npu_ctx_count(app) == 0 {
+    if npu_ctx_count(app) == 0 {
         draw_idle(f, inner, app);
-        return;
-    }
-
-    if app.is_collapsed(Section::Npu) {
-        let pct_span = if fdinfo_supported {
-            let npu_pct = app.hist_npu.latest() as f64;
-            Span::styled(
-                format!(" {:>3}% ", npu_pct.round()),
-                Style::default().fg(app.theme.util_color(npu_pct, UtilKind::Npu)),
-            )
-        } else {
-            Span::styled(" N/A ", Style::default().fg(app.theme.inactive_fg()))
-        };
-        let status = if fdinfo_supported {
-            format!("{} contexts  ", npu_ctx_count(app))
-        } else {
-            "telemetry unavailable  ".to_string()
-        };
-        let line = Line::from(vec![
-            pct_span,
-            Span::styled(status, Style::default().fg(app.theme.graph_text())),
-        ]);
-        f.render_widget(Paragraph::new(line), inner);
         return;
     }
 
@@ -247,7 +258,7 @@ fn draw_idle(f: &mut Frame, inner: Rect, app: &App) {
     );
 }
 
-fn npu_ctx_count(app: &App) -> usize {
+pub(super) fn npu_ctx_count(app: &App) -> usize {
     app.active_apps()
         .map(|a| a.stat.xdna_fdinfo.proc_usage.len())
         .sum()

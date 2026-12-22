@@ -36,7 +36,7 @@ const COLUMNS: [Column; 12] = [
     Column {
         header: "NAME",
         sort: None,
-        width: Constraint::Min(14),
+        width: Constraint::Min(6),
         align: Alignment::Left,
     },
     Column {
@@ -95,31 +95,24 @@ const COLUMNS: [Column; 12] = [
     },
 ];
 
-/// Columns shown on a wide terminal.
-const WIDE: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-/// Medium terminals: drop the per-engine columns, keep CPU%.
-const MEDIUM: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 11];
-/// Narrow terminals keep identity + memory only.
-const NARROW: &[usize] = &[1, 2, 3, 4, 5, 6, 7];
+// Keep the resident set and CPU together even when engine counters don't fit.
+// Column 11 is CPU; the remaining indices follow the original data fields.
+const ORDER: [usize; 12] = [0, 1, 2, 3, 4, 11, 5, 6, 7, 8, 9, 10];
 
-/// Columns that fit the terminal. The active sort column is always kept so the
-/// list never looks sorted by an invisible key.
 fn visible_columns(width: u16, sort: Option<SortKey>) -> Vec<usize> {
-    let mut columns = if width >= 104 {
-        WIDE.to_vec()
-    } else if width >= 88 {
-        MEDIUM.to_vec()
-    } else {
-        NARROW.to_vec()
-    };
-    if let Some(key) = sort
-        && let Some(index) = COLUMNS.iter().position(|column| column.sort == Some(key))
-        && !columns.contains(&index)
-    {
-        columns.push(index);
-        columns.sort_unstable();
-    }
-    columns
+    ORDER
+        .into_iter()
+        .filter(|&index| {
+            let minimum = match index {
+                0 => 84,
+                5 => 77,
+                6 | 7 => 68,
+                8..=10 => 100,
+                _ => 0,
+            };
+            width >= minimum || (sort.is_some() && COLUMNS[index].sort == sort)
+        })
+        .collect()
 }
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
@@ -172,7 +165,15 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    let widths = columns.iter().map(|column| COLUMNS[*column].width);
+    // Spread extra space across numeric columns instead of creating a gulf
+    // between the process name and the memory values on desktop terminals.
+    let extra = inner.width.saturating_sub(100);
+    let spacing = 1 + (extra / 20).min(4);
+    let padding = (extra - (spacing - 1) * 11) / 9;
+    let widths = columns.iter().map(|column| match COLUMNS[*column].width {
+        Constraint::Length(n) if *column >= 3 => Constraint::Length(n + padding),
+        width => width,
+    });
     // Detail pane sits directly under the table, full width, only while open.
     // Its height follows the content so a wrapped command line fits.
     let detail_lines = app
@@ -188,7 +189,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     let table = Table::new(rows, widths)
         .header(header)
-        .column_spacing(1)
+        .column_spacing(spacing)
         .row_highlight_style(
             Style::default()
                 .bg(app.theme.selected_bg())
@@ -292,7 +293,7 @@ fn cell_for(row: &ProcRow, column: usize, app: &App) -> Cell<'static> {
             None => dimmed("-".to_string(), dim),
         },
         1 => right(row.pid.to_string()),
-        2 => Cell::from(row.name.chars().take(24).collect::<String>()),
+        2 => Cell::from(row.name.clone()),
         3 => right(fmt_kib(Some(row.total_kb()))),
         4 => right(fmt_kib(Some(row.mem_kb))),
         5 => {
@@ -372,6 +373,23 @@ fn fmt_opt_kib(kib: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{fmt_cpu, fmt_kib, fmt_opt_kib};
+
+    #[test]
+    fn keep_process_cpu_and_memory_together_even_when_narrow() {
+        use super::{COLUMNS, SortKey, visible_columns};
+        for width in [52, 64, 80, 100, 120, 206] {
+            let columns = visible_columns(width, Some(SortKey::Gtt));
+            assert!(columns.windows(3).any(|group| group == [3, 4, 11]));
+            assert!(columns.contains(&7));
+            assert!(
+                columns
+                    .iter()
+                    .filter_map(|i| COLUMNS[*i].sort)
+                    .is_sorted_by(|a, b| SortKey::ALL.iter().position(|k| k == a)
+                        < SortKey::ALL.iter().position(|k| k == b))
+            );
+        }
+    }
 
     #[test]
     fn cpu_column_shows_a_dash_until_a_second_sample_exists() {

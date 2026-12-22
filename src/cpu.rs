@@ -125,7 +125,14 @@ pub fn cpu_model() -> String {
     "CPU".to_string()
 }
 
+#[derive(Default)]
 pub struct SystemMem {
+    pub has_swap_info: bool,
+    pub activity: crate::memory::MemoryActivity,
+    pub shared_kb: Option<u64>,
+    pub cached_kb: Option<u64>,
+    pub dirty_kb: Option<u64>,
+    has_load: bool,
     pub mem_total_kb: u64,
     pub mem_avail_kb: u64,
     pub swap_total_kb: u64,
@@ -135,31 +142,18 @@ pub struct SystemMem {
     pub load15: f64,
 }
 
-impl Default for SystemMem {
-    fn default() -> Self {
-        Self {
-            mem_total_kb: 1,
-            mem_avail_kb: 1,
-            swap_total_kb: 0,
-            swap_free_kb: 0,
-            load1: 0.0,
-            load5: 0.0,
-            load15: 0.0,
-        }
-    }
-}
-
 impl SystemMem {
     pub fn tick(&mut self) {
-        if let Ok(contents) = fs::read_to_string("/proc/meminfo") {
-            self.update_meminfo(&contents);
-        }
-        if let Ok(contents) = fs::read_to_string("/proc/loadavg") {
-            self.update_loadavg(&contents);
-        }
+        self.activity.tick();
+        self.update_meminfo(&fs::read_to_string("/proc/meminfo").unwrap_or_default());
+        self.update_loadavg(&fs::read_to_string("/proc/loadavg").unwrap_or_default());
     }
 
     fn update_meminfo(&mut self, contents: &str) {
+        self.shared_kb = None;
+        self.cached_kb = None;
+        self.dirty_kb = None;
+        let (mut total, mut avail, mut swap, mut free) = (None, None, None, None);
         for line in contents.lines() {
             let mut fields = line.split_whitespace();
             let Some(key) = fields.next() else { continue };
@@ -167,16 +161,27 @@ impl SystemMem {
                 continue;
             };
             match key {
-                "MemTotal:" => self.mem_total_kb = value,
-                "MemAvailable:" => self.mem_avail_kb = value,
-                "SwapTotal:" => self.swap_total_kb = value,
-                "SwapFree:" => self.swap_free_kb = value,
+                "MemTotal:" => total = Some(value),
+                "MemAvailable:" => avail = Some(value),
+                "SwapTotal:" => swap = Some(value),
+                "SwapFree:" => free = Some(value),
+                "Shmem:" => self.shared_kb = Some(value),
+                "Cached:" => self.cached_kb = Some(value),
+                "Dirty:" => self.dirty_kb = Some(value),
                 _ => {}
             }
         }
+        (self.mem_total_kb, self.mem_avail_kb) = total.zip(avail).unwrap_or_default();
+        self.has_swap_info = swap.is_some() && free.is_some();
+        (self.swap_total_kb, self.swap_free_kb) = swap.zip(free).unwrap_or_default();
+    }
+
+    pub fn available(&self) -> Option<u64> {
+        (self.mem_total_kb > 0).then_some(self.mem_avail_kb)
     }
 
     fn update_loadavg(&mut self, contents: &str) {
+        self.has_load = false;
         let mut fields = contents.split_whitespace();
         let values = (
             fields.next().and_then(|value| value.parse().ok()),
@@ -184,7 +189,19 @@ impl SystemMem {
             fields.next().and_then(|value| value.parse().ok()),
         );
         if let (Some(load1), Some(load5), Some(load15)) = values {
+            self.has_load = true;
             (self.load1, self.load5, self.load15) = (load1, load5, load15);
+        }
+    }
+
+    pub fn load_text(&self) -> String {
+        if self.has_load {
+            format!(
+                "load {:.2} {:.2} {:.2}",
+                self.load1, self.load5, self.load15
+            )
+        } else {
+            "load -".into()
         }
     }
 
@@ -263,6 +280,26 @@ mod tests {
     }
 
     #[test]
+    fn memory_breakdown_is_not_added_to_used_ram() {
+        let mut mem = SystemMem::default();
+        mem.update_meminfo(
+            "MemTotal: 1024 kB
+MemAvailable: 256 kB
+Cached: 512 kB
+Shmem: 320 kB
+Dirty: 4 kB",
+        );
+        assert_eq!(mem.mem_used_pct(), 75.0);
+        assert_eq!(
+            (mem.shared_kb, mem.cached_kb, mem.dirty_kb),
+            (Some(320), Some(512), Some(4))
+        );
+        assert_eq!(mem.load_text(), "load -");
+        mem.update_loadavg("1.20 0.1 0.03 1/9 42");
+        assert_eq!(mem.load_text(), "load 1.20 0.10 0.03");
+    }
+
+    #[test]
     fn system_memory_parsers_update_known_fields() {
         let mut memory = SystemMem::default();
         memory.update_meminfo(
@@ -293,6 +330,19 @@ mod tests {
         };
         memory.update_loadavg("invalid 4.0 5.0");
         assert_eq!((memory.load1, memory.load5, memory.load15), (1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn a_partial_snapshot_does_not_keep_showing_old_values() {
+        let mut mem = SystemMem::default();
+        mem.update_meminfo("MemTotal: 1000 kB\nMemAvailable: 800 kB\nShmem: 300 kB");
+        mem.update_loadavg("1.25 2.50 3.75");
+        mem.update_meminfo("MemTotal: 1000 kB");
+        mem.update_loadavg("");
+        assert_eq!(mem.shared_kb, None);
+        assert_eq!(mem.available(), None);
+        assert!(!mem.has_swap_info);
+        assert_eq!(mem.load_text(), "load -");
     }
 
     #[test]

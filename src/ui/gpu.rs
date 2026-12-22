@@ -1,336 +1,164 @@
 use libamdgpu_top::AMDGPU::MetricsInfo;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{App, GpuDevice, Section, gpu_mem_info};
+use crate::app::{App, GpuDevice, Section, gpu_pool};
 use crate::gauge::{self, Kind};
 use crate::theme::{SectionBox, UtilKind};
 
 use super::{render_bar, section_block};
 
-const GPU_VALUE_WIDTH: usize = 15;
-
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
-    // Say so when part of the GPU memory belongs to processes this user cannot
-    // read: otherwise the per-process numbers silently fail to add up.
     let unattributed = app.gpu_unattributed_bytes();
     let title = if unattributed >= (512 << 20) {
         let gib = unattributed as f64 / (1u64 << 30) as f64;
-        if crate::kill::effective_uid() == 0 {
-            format!("GPU  {gib:.1}G unattributed")
-        } else {
-            format!("GPU  {gib:.1}G unattributed (root/container processes; run as root)")
-        }
+        format!("GPU  {gib:.1}G unattributed")
     } else {
-        "GPU".to_string()
+        "GPU".into()
     };
     let block = section_block(app, Section::Gpu, &title, SectionBox::Gpu);
     let inner = block.inner(area);
     f.render_widget(block, area);
-
-    if app.is_collapsed(Section::Gpu) {
-        let mut spans: Vec<Span> = Vec::new();
-        for (i, gpu) in app.gpus.iter().enumerate() {
-            if gpu.is_sleeping() {
-                spans.push(Span::styled(
-                    format!(" GPU{i}  sleeping  "),
-                    Style::default().fg(app.theme.inactive_fg()),
-                ));
-                continue;
-            }
-            let Some(a) = gpu.app.as_ref() else {
-                spans.push(Span::styled(
-                    format!(" GPU{i}  telemetry unavailable  "),
-                    Style::default().fg(app.theme.inactive_fg()),
-                ));
-                continue;
-            };
-
-            let gfx = a.stat.activity.gfx.unwrap_or(0);
-            let memory = gpu_mem_info(a);
-            spans.push(Span::styled(
-                format!(
-                    " GPU{}  GPU {:>3}%  MEM {:>3}%  ",
-                    i,
-                    gfx,
-                    memory.percent.round() as i64
-                ),
-                Style::default().fg(app.theme.util_color(f64::from(gfx), UtilKind::Gpu)),
-            ));
-        }
-        f.render_widget(Paragraph::new(Line::from(spans)), inner);
-        return;
+    let compact = usize::from(inner.height) < 7 * app.gpus.len();
+    let mut lines = Vec::new();
+    if app.gpus.is_empty() {
+        lines.push(Line::from("No GPU detected"));
     }
-
-    // each GPU = 5-row band (the graphs are labelled by the bars above them)
-    let bands = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints((0..app.gpus.len()).map(|_| Constraint::Length(5)))
-        .split(inner);
-
-    for (i, gpu) in app.gpus.iter().enumerate() {
-        let band = bands[i];
-        let sleeping = gpu.is_sleeping();
-        if sleeping {
-            draw_unavailable_gpu(f, band, app, i, gpu, true);
-            continue;
-        }
-        let Some(a) = gpu.app.as_ref() else {
-            draw_unavailable_gpu(f, band, app, i, gpu, false);
+    for (index, device) in app.gpus.iter().enumerate() {
+        let name = short_name(&device.device_path.device_name);
+        let sleeping = device.is_sleeping();
+        let Some(a) = device.app.as_ref().filter(|_| !sleeping) else {
+            let label = Span::styled(
+                format!("GPU{index}  {}  ", unavailable_status(sleeping)),
+                Style::default().fg(app.theme.inactive_fg()),
+            );
+            if compact {
+                lines.push(Line::from(label));
+            } else {
+                lines.push(Line::from(vec![label, Span::raw(name)]));
+                lines.push(Line::from(unavailable_detail(sleeping)));
+                lines.extend(std::iter::repeat_n(Line::default(), 5));
+            }
             continue;
         };
-
-        // left: identity+stats (38), right: gauges+history
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(38), Constraint::Min(20)])
-            .split(band);
-
-        let left = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1); 5])
-            .split(cols[0]);
-
-        // line 0: GPU index + name
-        let name = &gpu.device_path.device_name;
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(
-                    format!(" GPU{i} "),
-                    Style::default()
-                        .fg(app.theme.hi_fg())
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(short_name(name), Style::default().fg(app.theme.title())),
-            ])),
-            left[0],
+        let pools = &a.stat.vram_usage.0;
+        let (vram_used, vram_total) = gpu_pool(&pools.vram);
+        let (gtt_used, gtt_total) = gpu_pool(&pools.gtt);
+        let vram = pool_text("VRAM", vram_used, vram_total);
+        let gtt = pool_text("GTT", gtt_used, gtt_total);
+        let gfx = a.stat.activity.gfx.map(f64::from);
+        if compact {
+            let mut summary = Line::default();
+            let load = gfx.map_or_else(|| "-".into(), |p| format!("{p:.0}%"));
+            let color = gfx.map_or(app.theme.inactive_fg(), |p| {
+                app.theme.util_color(p, UtilKind::Gpu)
+            });
+            summary.spans.push(Span::styled(
+                format!("GPU{index} {load}  "),
+                Style::default().fg(color),
+            ));
+            summary.spans.push(Span::styled(
+                format!("VRAM {vram}  GTT {gtt}  "),
+                Style::default().fg(app.theme.main_fg()),
+            ));
+            for span in thermal_spans(a, app) {
+                if summary.width() + span.width() > inner.width as usize {
+                    break;
+                }
+                summary.spans.push(span);
+            }
+            lines.push(summary);
+            continue;
+        }
+        let w = inner.width as usize;
+        let mut gauge = render_bar(
+            app,
+            gauge::Bar::new(&format!("GPU{index}"), gfx, w, Kind::Gpu)
+                .with_value(&name, name.chars().count()),
         );
-        // line 1: bus-id + type + maximum PCIe link
-        let max_pcie_link = a
-            .stat
-            .sensors
-            .as_ref()
-            .and_then(|sensors| sensors.max_dpm_link)
-            .map(|link| (link.r#gen, link.width));
-        let mut device_line = vec![Span::styled(
-            format!(" {} ", gpu.device_path.pci),
-            Style::default().fg(app.theme.graph_text()),
-        )];
-        device_line.push(Span::styled(
-            if a.device_info.is_apu { "APU" } else { "dGPU" },
-            Style::default().fg(app.theme.proc_misc()),
+        gauge.style = Style::default().add_modifier(Modifier::BOLD);
+        lines.push(gauge);
+        lines.push(history_line(app, device, w, false));
+        for (label, value, used, total) in [
+            ("VRAM", &vram, vram_used, vram_total),
+            ("GTT ", &gtt, gtt_used, gtt_total),
+        ] {
+            let pct = (total > 0).then(|| 100.0 * used as f64 / total as f64);
+            lines.push(render_bar(
+                app,
+                gauge::Bar::new(label, pct, w, Kind::Mem).with_value(value, 26),
+            ));
+        }
+        lines.push(history_line(app, device, w, true));
+        let (sclk, mclk, fan) = gpu_clocks_fan(a);
+        let mut sensors = thermal_spans(a, app);
+        sensors.push(Span::styled(
+            format!("{sclk}  {mclk}  "),
+            Style::default().fg(app.theme.clock()),
         ));
-        if let Some(link) = pcie_link_text(max_pcie_link) {
-            device_line.push(Span::styled(
-                format!(" {link}"),
+        if !fan.ends_with('-') {
+            sensors.push(Span::styled(fan, Style::default().fg(app.theme.fan())));
+        }
+        lines.push(Line::from(sensors));
+        let mut bandwidth = Line::from(Span::styled(
+            gpu_memory_bandwidth(a),
+            Style::default().fg(app.theme.bandwidth()),
+        ));
+        if let Some(link) = pcie_link_text(
+            a.stat
+                .sensors
+                .as_ref()
+                .and_then(|s| s.max_dpm_link)
+                .map(|l| (l.r#gen, l.width)),
+        ) {
+            bandwidth.spans.push(Span::styled(
+                format!("  {link}"),
                 Style::default().fg(app.theme.graph_text()),
             ));
         }
-        f.render_widget(Paragraph::new(Line::from(device_line)), left[1]);
-        // line 2: power + edge temperature + memory temperature
-        let thermal_spans = gpu_thermal_metrics(a)
-            .into_iter()
-            .enumerate()
-            .map(|(index, metric)| {
-                let prefix = if index == 0 { " " } else { "  " };
-                match metric {
-                    ThermalMetric::Power(text) => Span::styled(
-                        format!("{prefix}{text}"),
-                        Style::default().fg(app.theme.power()),
-                    ),
-                    ThermalMetric::Temperature(text) => Span::styled(
-                        format!("{prefix}{text}"),
-                        Style::default().fg(app.theme.temp().sample(0.5)),
-                    ),
-                }
-            })
-            .collect::<Vec<_>>();
-        f.render_widget(Paragraph::new(Line::from(thermal_spans)), left[2]);
-        // line 3: clocks + fan
-        let (sclk_s, mclk_s, fan_s) = gpu_clocks_fan(a);
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(
-                    format!(" {sclk_s} "),
-                    Style::default().fg(app.theme.clock()),
-                ),
-                Span::styled(
-                    format!(" {mclk_s} "),
-                    Style::default().fg(app.theme.clock()),
-                ),
-                Span::styled(fan_s, Style::default().fg(app.theme.fan())),
-            ])),
-            left[3],
-        );
-        // line 4: memory-controller utilization and/or SoC DRAM throughput
-        let bandwidth = gpu_memory_bandwidth(a);
-        if !bandwidth.is_empty() {
-            f.render_widget(
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" {bandwidth}"),
-                    Style::default().fg(app.theme.bandwidth()),
-                ))),
-                left[4],
-            );
-        }
-
-        // right: GPU gauge, MEM gauge, then two side-by-side history graphs
-        // (util | mem), double-height, each with a label below.
-        let right = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(1), // GPU bar
-                Constraint::Length(1), // MEM bar
-                Constraint::Length(3), // graphs (side by side)
-            ])
-            .split(cols[1]);
-
-        let gfx = f64::from(a.stat.activity.gfx.unwrap_or(0));
-        let memory = gpu_mem_info(a);
-        let rw = cols[1].width as usize;
-
-        f.render_widget(
-            Paragraph::new(render_bar(
-                app,
-                gauge::Bar::new("GPU", Some(gfx), rw, Kind::Gpu).with_value("", GPU_VALUE_WIDTH),
-            )),
-            right[0],
-        );
-        let mem_val = format!(
-            "{} / {}",
-            fmt_bytes(memory.used_bytes),
-            fmt_bytes(memory.total_bytes)
-        );
-        f.render_widget(
-            Paragraph::new(render_bar(
-                app,
-                gauge::Bar::new("MEM", Some(memory.percent), rw, Kind::Mem)
-                    .with_value(&mem_val, GPU_VALUE_WIDTH),
-            )),
-            right[1],
-        );
-
-        // graphs side by side, each with its label on the row below: the
-        // graphs stay three rows tall in total, so the labels are free.
-        let gcols = Layout::default()
-            .direction(Direction::Horizontal)
-            .spacing(2)
-            .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
-            .split(right[2]);
-        for (index, column) in gcols.iter().enumerate() {
-            let graph_area = Rect {
-                height: 2,
-                ..*column
-            };
-            let label_area = Rect {
-                y: column.y + 2,
-                height: 1,
-                ..*column
-            };
-            let (history, color, text) = if index == 0 {
-                (
-                    gpu.hist_gpu
-                        .braille_graph(column.width as usize, 2, app.theme.gpu()),
-                    app.theme.gpu().sample(0.6),
-                    "GPU util",
-                )
-            } else {
-                (
-                    gpu.hist_mem
-                        .braille_graph(column.width as usize, 2, app.theme.used()),
-                    app.theme.used().sample(0.6),
-                    "MEM",
-                )
-            };
-            render_graph(f, graph_area, history);
-            f.render_widget(
-                Paragraph::new(Line::from(Span::styled(text, Style::default().fg(color)))),
-                label_area,
-            );
-        }
+        lines.push(bandwidth);
     }
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
-fn draw_unavailable_gpu(
-    f: &mut Frame,
-    band: Rect,
-    app: &App,
-    index: usize,
-    gpu: &GpuDevice,
-    sleeping: bool,
-) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(38), Constraint::Min(20)])
-        .split(band);
-    let left = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1); 5])
-        .split(cols[0]);
+fn thermal_spans(a: &libamdgpu_top::app::AppAmdgpuTop, app: &App) -> Vec<Span<'static>> {
+    gpu_thermal_metrics(a)
+        .into_iter()
+        .map(|metric| {
+            let (text, color) = match metric {
+                ThermalMetric::Power(text) => (text, app.theme.power()),
+                ThermalMetric::Temperature(text) => (text, app.theme.temp().sample(0.5)),
+            };
+            Span::styled(format!("{text}  "), Style::default().fg(color))
+        })
+        .collect()
+}
 
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!(" GPU{index} "),
-                Style::default()
-                    .fg(app.theme.hi_fg())
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                short_name(&gpu.device_path.device_name),
-                Style::default().fg(app.theme.title()),
-            ),
-        ])),
-        left[0],
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            format!(" {}", gpu.device_path.pci),
-            Style::default().fg(app.theme.graph_text()),
-        ))),
-        left[1],
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            format!(" {}", unavailable_status(sleeping)),
-            Style::default().fg(app.theme.inactive_fg()),
-        ))),
-        left[2],
-    );
-
-    let right = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(3),
-        ])
-        .split(cols[1]);
-    let width = cols[1].width as usize;
-    f.render_widget(
-        Paragraph::new(render_bar(
-            app,
-            gauge::Bar::new("GPU", None, width, Kind::Gpu).with_value("", GPU_VALUE_WIDTH),
-        )),
-        right[0],
-    );
-    f.render_widget(
-        Paragraph::new(render_bar(
-            app,
-            gauge::Bar::new("MEM", None, width, Kind::Mem).with_value("— / —", GPU_VALUE_WIDTH),
-        )),
-        right[1],
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            unavailable_detail(sleeping),
-            Style::default().fg(app.theme.inactive_fg()),
-        ))),
-        right[2],
-    );
+fn history_line(app: &App, gpu: &GpuDevice, width: usize, memory: bool) -> Line<'static> {
+    let apu = gpu.app.as_ref().is_some_and(|a| a.device_info.is_apu);
+    let (label, history, gradient) = if memory {
+        (
+            if apu { "GTT  " } else { "VRAM " },
+            &gpu.hist_mem,
+            app.theme.used(),
+        )
+    } else {
+        ("GPU  ", &gpu.hist_gpu, app.theme.gpu())
+    };
+    let mut line = Line::from(Span::styled(
+        label,
+        Style::default().fg(app.theme.graph_text()),
+    ));
+    if let Some(graph) = history
+        .braille_graph(width.saturating_sub(label.len()), 1, gradient)
+        .pop()
+    {
+        line.spans.extend(graph.spans);
+    }
+    line
 }
 
 fn unavailable_status(is_sleeping: bool) -> &'static str {
@@ -479,9 +307,15 @@ fn pcie_link_text(link: Option<(u8, u8)>) -> Option<String> {
     link.map(|(generation, width)| format!("PCIe{generation}.0×{width}"))
 }
 
-fn render_graph(f: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
-    for (line, row) in lines.into_iter().zip(area.rows()) {
-        f.render_widget(Paragraph::new(line), row);
+fn pool_text(label: &str, used: u64, total: u64) -> String {
+    if total == 0 {
+        return "-".into();
+    }
+    let ratio = format!("{}/{}", fmt_bytes(used), fmt_bytes(total));
+    if label == "GTT" {
+        format!("{ratio} limit")
+    } else {
+        format!("{ratio}  {} free", fmt_bytes(total.saturating_sub(used)))
     }
 }
 
@@ -510,6 +344,16 @@ mod tests {
         pcie_link_text, power_text, short_name, thermal_metrics, unavailable_detail,
         unavailable_status,
     };
+
+    #[test]
+    fn pool_headroom_distinguishes_missing_and_full() {
+        assert_eq!(
+            super::pool_text("VRAM", 1 << 30, 4 << 30),
+            "1.0G/4.0G  3.0G free"
+        );
+        assert_eq!(super::pool_text("VRAM", 100, 0), "-");
+        assert!(super::pool_text("GTT", 9, 8).ends_with("limit"));
+    }
 
     #[test]
     fn maximum_pcie_link_uses_compact_identity_text() {

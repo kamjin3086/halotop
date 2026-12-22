@@ -12,6 +12,9 @@ pub struct CollapseState {
     pub cpu: bool,
     pub gpu: bool,
     pub npu: bool,
+    /// Explicitly expanded, including when idle. Both flags false means automatic.
+    #[serde(default)]
+    pub npu_expanded: bool,
     pub processes: bool,
     /// Persisted theme name (empty => use default). #[serde(default)] keeps old
     /// state files loadable.
@@ -38,10 +41,11 @@ impl Default for CollapseState {
             cpu: false,
             gpu: false,
             npu: false,
+            npu_expanded: false,
             processes: false,
             theme: String::new(),
             block_style: 0,
-            proc_sort: String::new(),
+            proc_sort: "total".into(),
             proc_all: true,
         }
     }
@@ -133,6 +137,18 @@ mod tests {
         assert_eq!(state.block_style, 0);
         assert_eq!(state.proc_sort, "");
         assert!(state.proc_all);
+    }
+
+    #[test]
+    fn new_profiles_rank_memory_but_an_explicitly_cleared_sort_stays_clear() {
+        let mut state = super::CollapseState::default();
+        assert_eq!(state.proc_sort, "total");
+        state.proc_sort.clear();
+        state.npu_expanded = true;
+        let restored: super::CollapseState =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert!(restored.npu_expanded);
+        assert!(restored.proc_sort.is_empty());
     }
 
     #[test]

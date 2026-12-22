@@ -15,6 +15,7 @@ mod cpu;
 mod gauge;
 mod history;
 mod kill;
+mod memory;
 mod processes;
 mod theme;
 mod ui;

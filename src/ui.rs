@@ -1,13 +1,10 @@
 //! Modern TUI rendering: rounded borders, theme-defined gradients, braille
 //! history graphs, collapsible CPU/GPU/NPU/Processes sections.
 //!
-//! GPU layout (nvitop/nvtop-inspired): one horizontal band per GPU.
-//!   left column  -> identity + stats (index, name, bus-id, temp/pwr/clk/fan)
-//!   right column -> GFX gauge, MEM/GTT gauge, braille history
-//! Multi-GPU friendly: bands stack vertically.
+//! Dashboard rows are budgeted before drawing, so charts never crowd out the table.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
@@ -30,23 +27,36 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f.render_widget(Block::default().style(Style::default().bg(bg)), area);
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(build_constraints(app, area.width))
-        .split(area);
-
-    let mut idx = 1;
-    draw_header(f, chunks[0], app);
-    cpu::draw(f, chunks[idx], app);
-    idx += 1;
-    gpu::draw(f, chunks[idx], app);
-    idx += 1;
+    let collapsed = app.is_collapsed(Section::Npu);
+    let npu_rows = if !app.has_npu {
+        0
+    } else if collapsed {
+        1
+    } else {
+        let contexts = npu::npu_ctx_count(app);
+        if contexts == 0 {
+            4
+        } else {
+            7 + contexts.min(6) as u16
+        }
+    };
+    let panels = Dashboard::new(
+        area,
+        app.cpu.cores.len(),
+        app.gpus.len(),
+        npu_rows,
+        app.is_collapsed(Section::Cpu),
+        app.is_collapsed(Section::Gpu),
+    );
+    draw_header(f, panels.header, app);
+    cpu::draw(f, panels.cpu, app);
+    gpu::draw(f, panels.gpu, app);
+    cpu::draw_core_grid(f, panels.cores, app, panels.cores.width);
     if app.has_npu {
-        npu::draw(f, chunks[idx], app);
-        idx += 1;
+        npu::draw(f, panels.npu, app);
     }
-    processes::draw(f, chunks[idx], app);
-    draw_footer(f, chunks[chunks.len() - 1], app);
+    processes::draw(f, panels.processes, app);
+    draw_footer(f, panels.footer, app);
 
     // Modal last so it covers everything. Cloned because `draw` also reads
     // `&App` while the prompt lives in it.
@@ -55,48 +65,96 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn build_constraints(app: &App, width: u16) -> Vec<Constraint> {
-    let mut c = vec![Constraint::Length(1)];
-    c.push(section_height(app, Section::Cpu, width));
-    c.push(section_height(app, Section::Gpu, width));
-    if app.has_npu {
-        c.push(section_height(app, Section::Npu, width));
-    }
-    c.push(section_height(app, Section::Processes, width));
-    c.push(Constraint::Length(1));
-    c
+struct Dashboard {
+    header: Rect,
+    cpu: Rect,
+    gpu: Rect,
+    cores: Rect,
+    npu: Rect,
+    processes: Rect,
+    footer: Rect,
 }
 
-/// Fixed sections get exactly the rows they need; the process table takes the
-/// rest, so every row saved above becomes a visible process.
-fn section_height(app: &App, s: Section, width: u16) -> Constraint {
-    if app.is_collapsed(s) {
-        return Constraint::Length(3);
-    }
-    let inner = match s {
-        Section::Cpu => {
-            let (_, rows) =
-                cpu::grid_dimensions(app.cpu.cores.len().max(1), width.saturating_sub(2));
-            2 + rows as u16 // CPU bar + MEM/SWP row + core grid
-        }
-        Section::Gpu => (5 * app.gpus.len() as u16).max(1),
-        Section::Npu => {
-            let ctx = app
-                .active_apps()
-                .map(|a| a.stat.xdna_fdinfo.proc_usage.len())
-                .sum::<usize>();
-            if ctx == 0 {
-                2 // idle: identity line + gauge
+impl Dashboard {
+    fn new(
+        area: Rect,
+        cores: usize,
+        devices: usize,
+        npu_rows: u16,
+        cpu_folded: bool,
+        gpu_folded: bool,
+    ) -> Self {
+        let mut rest = area;
+        let header = take_rows(&mut rest, 1);
+        let footer = Rect::new(
+            area.x,
+            rest.bottom().saturating_sub(1),
+            area.width,
+            rest.height.min(1),
+        );
+        rest.height = rest.height.saturating_sub(1);
+        let summary = u16::from(npu_rows > 0);
+        // Prefer the process table to partial charts or a cut-off device list.
+        let budget = rest.height.saturating_sub(10 + summary);
+        let devices = devices.clamp(1, u16::MAX as usize / 8) as u16;
+        let compact_gpu = 2 + devices;
+        let pair = area.width >= 120
+            && !cpu_folded
+            && !gpu_folded
+            && devices == 1
+            && rest.height >= 15 + summary;
+        let (cpu, gpu) = if pair {
+            let band = take_rows(&mut rest, 9);
+            let [left, right] =
+                Layout::horizontal([Constraint::Percentage(50), Constraint::Fill(1)]).areas(band);
+            (left, right)
+        } else {
+            let cpu_rows = if cpu_folded || rest.height < 8 + compact_gpu + summary + 6 {
+                3
+            } else if budget < 9 + compact_gpu {
+                8
             } else {
-                5 + ctx.min(6) as u16
-            }
+                9
+            };
+            let cpu = take_rows(&mut rest, cpu_rows);
+            let expanded_gpu = 2 + 7 * devices;
+            let rows = if !gpu_folded && cpu_rows + expanded_gpu <= budget {
+                expanded_gpu
+            } else {
+                compact_gpu.min(rest.height.saturating_sub(6 + summary).max(3))
+            };
+            (cpu, take_rows(&mut rest, rows))
+        };
+        let npu_height = if npu_rows + 7 <= rest.height {
+            npu_rows
+        } else {
+            summary
+        };
+        let grid = cpu::grid_dimensions(cores, area.width.saturating_sub(2)).1 as u16;
+        let show_grid = cores > 0 && !cpu_folded && grid + npu_height + 10 <= rest.height;
+        let mut cores = take_rows(&mut rest, if show_grid { grid } else { 0 });
+        cores.x = cores.x.saturating_add(1);
+        cores.width = cores.width.saturating_sub(2);
+        let npu = take_rows(&mut rest, npu_height);
+        Self {
+            header,
+            cpu,
+            gpu,
+            cores,
+            npu,
+            processes: rest,
+            footer,
         }
-        Section::Processes => return Constraint::Min(13),
-    };
-    Constraint::Length(inner + 2)
+    }
 }
 
-// ---------- shared ----------
+fn take_rows(rest: &mut Rect, wanted: u16) -> Rect {
+    let height = wanted.min(rest.height);
+    let rows = Rect { height, ..*rest };
+    rest.y = rows.bottom();
+    rest.height -= height;
+    rows
+}
 
 fn section_block(app: &App, s: Section, title: &str, box_kind: SectionBox) -> Block<'static> {
     let focused = app.section == s;
@@ -249,6 +307,36 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::{civil, collapse_indicator};
+
+    #[test]
+    fn dashboard_reserves_process_rows_and_only_shows_complete_core_grids() {
+        use super::{Dashboard, Rect};
+        for (w, h) in [(80, 24), (100, 30), (120, 32), (206, 56)] {
+            let panels = Dashboard::new(Rect::new(0, 0, w, h), 32, 1, 1, false, false);
+            assert!(panels.processes.height >= 10);
+            assert_eq!(panels.cpu.y == panels.gpu.y, w >= 120);
+            assert!(panels.cpu.height >= 8);
+            assert!(panels.gpu.height >= 3);
+            assert_eq!(panels.npu.height, 1);
+            assert_eq!(panels.processes.bottom(), h - 1);
+            if w == 206 {
+                assert_eq!(panels.cores.height, 4);
+            }
+            if w == 80 {
+                assert_eq!(panels.cores.height, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn short_terminals_keep_process_rows_and_each_gpu_summary() {
+        use super::{Dashboard, Rect};
+        for height in 16..=32 {
+            let p = Dashboard::new(Rect::new(0, 0, 80, height), 32, 2, 1, false, false);
+            assert!(p.processes.height >= 6, "{height}");
+            assert!(p.gpu.height >= 4, "{height}");
+        }
+    }
 
     #[test]
     fn civil_converts_known_utc_timestamps() {

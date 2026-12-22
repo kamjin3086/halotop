@@ -125,10 +125,21 @@ impl App {
             process_device_paths,
             npu_info,
         } = discover_devices();
-        let has_npu = npu_info.is_some();
-        let process_index_sender = spawn_process_index_thread(process_device_paths);
+        Self::new(
+            gpus,
+            npu_info,
+            spawn_process_index_thread(process_device_paths),
+            CollapseState::load(),
+        )
+    }
 
-        let collapse = CollapseState::load();
+    fn new(
+        gpus: Vec<GpuDevice>,
+        npu_info: Option<NpuInfo>,
+        process_index_sender: Sender<Vec<DevicePath>>,
+        collapse: CollapseState,
+    ) -> Self {
+        let has_npu = npu_info.is_some();
         let theme_name = if collapse.theme.is_empty() {
             DEFAULT_THEME.to_string()
         } else {
@@ -287,10 +298,13 @@ impl App {
                 continue;
             }
             if let Some(app) = gpu.app.as_ref() {
-                let gfx = app.stat.activity.gfx.unwrap_or(0) as u64;
-                gpu.hist_gpu.push(gfx);
+                if let Some(gfx) = app.stat.activity.gfx {
+                    gpu.hist_gpu.push(u64::from(gfx));
+                }
                 let memory = gpu_mem_info(app);
-                gpu.hist_mem.push(memory.percent.round() as u64);
+                if memory.total_bytes > 0 {
+                    gpu.hist_mem.push(memory.percent.round() as u64);
+                }
             }
         }
 
@@ -581,7 +595,10 @@ impl App {
         match self.section {
             Section::Cpu => self.collapse.cpu = !self.collapse.cpu,
             Section::Gpu => self.collapse.gpu = !self.collapse.gpu,
-            Section::Npu => self.collapse.npu = !self.collapse.npu,
+            Section::Npu => {
+                self.collapse.npu_expanded = self.is_collapsed(Section::Npu);
+                self.collapse.npu = !self.collapse.npu_expanded;
+            }
             Section::Processes => self.collapse.processes = !self.collapse.processes,
         }
         self.save_state()
@@ -591,7 +608,9 @@ impl App {
         match s {
             Section::Cpu => self.collapse.cpu,
             Section::Gpu => self.collapse.gpu,
-            Section::Npu => self.collapse.npu,
+            Section::Npu => {
+                self.collapse.npu || (!self.collapse.npu_expanded && self.hist_npu.latest() == 0)
+            }
             Section::Processes => self.collapse.processes,
         }
     }
@@ -856,12 +875,18 @@ pub fn unattributed_gpu_bytes(system_used_bytes: u64, attributed_kib: u64) -> u6
     system_used_bytes.saturating_sub(attributed_kib.saturating_mul(1024))
 }
 
+/// heap_usage includes kernel allocations. usable_heap_size may exclude them
+/// and can be smaller than current usage on APUs.
+pub fn gpu_pool(heap: &libamdgpu_top::AMDGPU::drm_amdgpu_heap_info) -> (u64, u64) {
+    (heap.heap_usage, heap.total_heap_size)
+}
+
 pub fn gpu_mem_info(app: &AppAmdgpuTop) -> MemInfo {
     let usage = &app.stat.vram_usage.0;
     memory_info(
         app.device_info.is_apu,
-        (usage.vram.heap_usage, usage.vram.usable_heap_size),
-        (usage.gtt.heap_usage, usage.gtt.usable_heap_size),
+        gpu_pool(&usage.vram),
+        gpu_pool(&usage.gtt),
     )
 }
 
@@ -927,6 +952,59 @@ mod tests {
                 ((4, 40, 1), None),
             ]
         );
+    }
+
+    #[test]
+    fn dashboard_shows_headroom_tmpfs_and_idle_npu_without_hardware() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = super::App::new(
+            vec![],
+            Some(NpuInfo {
+                name: "NPU Test".into(),
+                bdf: "00:00".into(),
+                fw_version: None,
+                fdinfo_supported: true,
+            }),
+            std::sync::mpsc::channel().0,
+            Default::default(),
+        );
+        app.mem.activity.tmp = Some((5 << 20, 62 << 20));
+        app.mem.activity.shm = Some((1 << 20, 32 << 20));
+        app.mem.activity.psi10 = Some(1.23);
+        app.mem.activity.swap_kbps = Some((16, 0));
+        app.mem.mem_avail_kb = 25 << 20;
+        app.mem.mem_total_kb = 32 << 20;
+        for (w, h) in [(80, 24), (120, 32), (206, 56)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            for percent in [None, Some(75.0)] {
+                app.cpu.cpu_percent = percent;
+                terminal
+                    .draw(|frame| crate::ui::draw(frame, &mut app))
+                    .unwrap();
+                let text = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                for expected in [
+                    "/tmp 5.0G/62.0G",
+                    "/dev/shm 1.0G/32.0G",
+                    "PSI10 1.23%",
+                    "16K/s",
+                    "avail 25.0G",
+                    "NPU  Test",
+                    if percent.is_some() {
+                        "idle 25%"
+                    } else {
+                        "sampling"
+                    },
+                ] {
+                    assert!(text.contains(expected), "{w}x{h}: missing {expected}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1026,6 +1104,17 @@ mod tests {
             (discrete.used_bytes, discrete.total_bytes, discrete.percent),
             (10, 100, 10.0)
         );
+    }
+
+    #[test]
+    fn reported_gpu_usage_includes_kernel_reservations() {
+        let heap = libamdgpu_top::AMDGPU::drm_amdgpu_heap_info {
+            total_heap_size: 512,
+            usable_heap_size: 356,
+            heap_usage: 439,
+            max_allocation: 0,
+        };
+        assert_eq!(super::gpu_pool(&heap), (439, 512));
     }
 
     #[test]
