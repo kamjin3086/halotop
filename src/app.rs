@@ -235,7 +235,7 @@ impl App {
         self.save_state()
     }
 
-    fn apply_skin(&mut self, skin: SkinKind) {
+    pub fn apply_skin(&mut self, skin: SkinKind) {
         self.skin = skin;
         self.collapse.skin = skin.id().to_string();
         // A skin brings its intended palette; theme cycling remains independent.
@@ -1176,6 +1176,7 @@ mod tests {
     fn workflow_render_modes_even_in_compact_windows() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut app = fixture();
+        app.apply_skin(super::SkinKind::Compact);
         app.proc_snapshot = vec![row(123, "python", 100), row(456, "python", 200)];
         app.toggle_groups();
         app.paused = true;
@@ -1306,6 +1307,7 @@ mod tests {
             std::sync::mpsc::channel().0,
             Default::default(),
         );
+        app.apply_skin(super::SkinKind::Compact);
         app.mem.activity.tmp = Some((5 << 20, 62 << 20));
         app.mem.activity.shm = Some((1 << 20, 32 << 20));
         app.mem.activity.psi10 = Some(1.23);
