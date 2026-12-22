@@ -1,16 +1,27 @@
 //! CPU utilization (/proc/stat) + system memory/load (/proc/meminfo, /proc/loadavg).
 
 use std::fs;
-use std::time::Instant;
+type Counters = (u64, u64);
 
 #[derive(Default)]
 pub struct CpuSampler {
-    prev_total: u64,
-    prev_idle: u64,
-    prev_per: Vec<(u64, u64)>,
-    pub cpu_percent: f64,
-    pub per_core_percent: Vec<f64>,
-    last: Option<Instant>,
+    previous: Option<Counters>,
+    pub cpu_percent: Option<f64>,
+    pub cores: Vec<Core>,
+    unavailable: bool,
+}
+
+pub struct Core {
+    pub id: usize,
+    counters: Counters,
+    pub percent: Option<f64>,
+}
+
+fn usage((total, idle): Counters, previous: Counters) -> Option<f64> {
+    let elapsed = total.checked_sub(previous.0)?;
+    let idle = idle.checked_sub(previous.1)?;
+    let busy = elapsed.checked_sub(idle)?;
+    (elapsed != 0).then(|| 100.0 * busy as f64 / elapsed as f64)
 }
 
 fn parse_cpu_line(line: &str) -> Option<(u64, u64)> {
@@ -41,61 +52,62 @@ fn parse_cpu_line(line: &str) -> Option<(u64, u64)> {
 
 impl CpuSampler {
     pub fn tick(&mut self) {
-        let now = Instant::now();
-        if self.last.is_none() {
-            self.prime();
-            self.last = Some(now);
-            return;
-        }
-        if let Some(prev) = self.last
-            && now.duration_since(prev).as_millis() < 200
-        {
-            return;
-        }
-        self.prime();
-        self.last = Some(now);
+        // App::sample already runs on the sampling clock, not on redraws.
+        self.update(&fs::read_to_string("/proc/stat").unwrap_or_default());
     }
 
-    fn prime(&mut self) {
-        let Ok(content) = fs::read_to_string("/proc/stat") else {
+    pub fn status(&self) -> &'static str {
+        if self.unavailable {
+            "unavailable"
+        } else {
+            "sampling"
+        }
+    }
+
+    fn update(&mut self, content: &str) {
+        let mut lines = content.lines();
+        let Some(current) = lines
+            .next()
+            .filter(|line| line.split_whitespace().next() == Some("cpu"))
+            .and_then(parse_cpu_line)
+        else {
+            // Keep the last valid baseline so the next read can recover immediately.
+            self.unavailable = true;
+            self.cpu_percent = None;
+            for core in &mut self.cores {
+                core.percent = None;
+            }
             return;
         };
-        let mut lines = content.lines();
-        if let Some(first) = lines.next()
-            && let Some((total, idle)) = parse_cpu_line(first)
-        {
-            let dt = total.saturating_sub(self.prev_total);
-            let di = idle.saturating_sub(self.prev_idle);
-            if dt > 0 {
-                self.cpu_percent = ((1.0 - di as f64 / dt as f64) * 100.0).clamp(0.0, 100.0);
-            }
-            self.prev_total = total;
-            self.prev_idle = idle;
-        }
-        self.per_core_percent.clear();
-        let mut index = 0;
-        for line in lines.filter(|line| line.starts_with("cpu") && !line.starts_with("cpu ")) {
-            let Some((total, idle)) = parse_cpu_line(line) else {
-                continue;
-            };
-            let previous = self.prev_per.get(index).copied().unwrap_or((total, idle));
-            let delta_total = total.saturating_sub(previous.0);
-            let delta_idle = idle.saturating_sub(previous.1);
-            let percent = if delta_total > 0 {
-                ((1.0 - delta_idle as f64 / delta_total as f64) * 100.0).clamp(0.0, 100.0)
-            } else {
-                0.0
-            };
-
-            self.per_core_percent.push(percent);
-            if let Some(previous) = self.prev_per.get_mut(index) {
-                *previous = (total, idle);
-            } else {
-                self.prev_per.push((total, idle));
-            }
-            index += 1;
-        }
-        self.prev_per.truncate(index);
+        self.unavailable = false;
+        self.cpu_percent = self
+            .previous
+            .replace(current)
+            .and_then(|old| usage(current, old));
+        // Linux lists online CPUs in ID order. A hotplug or skipped line must
+        // not pair the next core with a different processor's counters.
+        self.cores = lines
+            .take_while(|line| line.starts_with("cpu"))
+            .filter_map(|line| {
+                let id = line
+                    .split_whitespace()
+                    .next()?
+                    .strip_prefix("cpu")?
+                    .parse()
+                    .ok()?;
+                let counters = parse_cpu_line(line)?;
+                let percent = self
+                    .cores
+                    .binary_search_by_key(&id, |core| core.id)
+                    .ok()
+                    .and_then(|i| usage(counters, self.cores[i].counters));
+                Some(Core {
+                    id,
+                    counters,
+                    percent,
+                })
+            })
+            .collect();
     }
 }
 
@@ -203,7 +215,37 @@ impl SystemMem {
 
 #[cfg(test)]
 mod tests {
-    use super::{SystemMem, parse_cpu_line};
+    use super::{CpuSampler, SystemMem, parse_cpu_line};
+
+    #[test]
+    fn cpu_needs_a_pair_and_recovers_after_a_bad_read() {
+        let mut cpu = CpuSampler::default();
+        cpu.update("cpu 100 0 0 900\ncpu0 100 0 0 900");
+        assert_eq!(cpu.cpu_percent, None);
+        assert_eq!(cpu.cores[0].percent, None);
+        assert_eq!(cpu.status(), "sampling");
+        cpu.update("cpu 120 0 0 980\ncpu0 120 0 0 980");
+        assert_eq!(cpu.cpu_percent, Some(20.0));
+        cpu.update("intr 123 0 0 0");
+        assert_eq!(cpu.status(), "unavailable");
+        assert_eq!(cpu.cpu_percent, None);
+        assert_eq!(cpu.cores[0].percent, None);
+        cpu.update("cpu 120 0 0 1080\ncpu0 120 0 0 1080");
+        assert_eq!(cpu.cpu_percent, Some(0.0));
+        assert_eq!(cpu.cores[0].percent, Some(0.0));
+    }
+
+    #[test]
+    fn cpu_rebaselines_reset_counters_and_matches_online_core_ids() {
+        let mut cpu = CpuSampler::default();
+        cpu.update("cpu 110 0 0 190\ncpu0 100 0 0 100\ncpu2 10 0 0 90");
+        cpu.update("cpu 20 0 0 90\ncpu2 20 0 0 90");
+        assert_eq!(cpu.cpu_percent, None);
+        assert_eq!(cpu.cores[0].id, 2);
+        assert_eq!(cpu.cores[0].percent, Some(100.0));
+        cpu.update("cpu 25 0 0 95\ncpu2 25 0 0 95");
+        assert_eq!(cpu.cpu_percent, Some(50.0));
+    }
 
     #[test]
     fn parse_cpu_line_counts_idle_and_excludes_guest_times() {

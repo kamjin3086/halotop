@@ -69,8 +69,12 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     if app.is_collapsed(Section::Cpu) {
         let line = Line::from(vec![
             Span::styled(
-                format!(" {:>3.0}% ", app.cpu.cpu_percent.round()),
-                Style::default().fg(app.theme.util_color(app.cpu.cpu_percent, UtilKind::Cpu)),
+                app.cpu
+                    .cpu_percent
+                    .map_or_else(|| app.cpu.status().to_owned(), |p| format!(" {p:>3.0}% ")),
+                Style::default().fg(app
+                    .theme
+                    .util_color(app.cpu.cpu_percent.unwrap_or_default(), UtilKind::Cpu)),
             ),
             Span::styled(
                 format!(
@@ -108,7 +112,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(
         Paragraph::new(render_bar(
             app,
-            gauge::Bar::new("CPU", Some(app.cpu.cpu_percent), w, Kind::Cpu)
+            gauge::Bar::new("CPU", app.cpu.cpu_percent, w, Kind::Cpu)
                 .with_value("", CPU_VALUE_WIDTH),
         )),
         rl[0],
@@ -178,7 +182,7 @@ pub(super) fn grid_dimensions(n: usize, width: u16) -> (usize, usize) {
 }
 
 fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
-    let n = app.cpu.per_core_percent.len();
+    let n = app.cpu.cores.len();
     if n == 0 || area.height == 0 {
         return;
     }
@@ -203,9 +207,11 @@ fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
             if idx >= n {
                 continue;
             }
-            let pct = app.cpu.per_core_percent[idx];
-            let label = format!("C{idx}");
-            let pct_s = format!("{pct:>3.0}%");
+            let core = &app.cpu.cores[idx];
+            let label = format!("C{}", core.id);
+            let pct_s = core
+                .percent
+                .map_or_else(|| "   -".to_owned(), |pct| format!("{pct:>3.0}%"));
             let cell_w = col_areas[c].width as usize;
             // reserved: label field(4) + space + pct(4)
             let graph_w = cell_w.saturating_sub(9).max(1);
@@ -213,7 +219,7 @@ fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
                 format!("{label:<3} "),
                 Style::default().fg(app.theme.graph_text()),
             )];
-            if let Some(g) = app.hist_cores[idx]
+            if let Some(g) = app.hist_cores[&core.id]
                 .braille_graph(graph_w, 1, app.theme.cpu())
                 .into_iter()
                 .next()
@@ -222,7 +228,9 @@ fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
             }
             spans.push(Span::styled(
                 format!(" {pct_s}"),
-                Style::default().fg(app.theme.util_color(pct, UtilKind::Cpu)),
+                Style::default().fg(app
+                    .theme
+                    .util_color(core.percent.unwrap_or_default(), UtilKind::Cpu)),
             ));
             f.render_widget(Paragraph::new(Line::from(spans)), row_areas[r]);
         }

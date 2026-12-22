@@ -75,10 +75,8 @@ fn section_height(app: &App, s: Section, width: u16) -> Constraint {
     }
     let inner = match s {
         Section::Cpu => {
-            let (_, rows) = cpu::grid_dimensions(
-                app.cpu.per_core_percent.len().max(1),
-                width.saturating_sub(2),
-            );
+            let (_, rows) =
+                cpu::grid_dimensions(app.cpu.cores.len().max(1), width.saturating_sub(2));
             2 + rows as u16 // CPU bar + MEM/SWP row + core grid
         }
         Section::Gpu => (5 * app.gpus.len() as u16).max(1),

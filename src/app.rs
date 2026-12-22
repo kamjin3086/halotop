@@ -93,7 +93,7 @@ pub struct App {
     pub section: Section,
     pub hist_cpu: History,
     pub hist_npu: History,
-    pub hist_cores: Vec<History>, // per logical CPU
+    pub hist_cores: std::collections::BTreeMap<usize, History>, // per logical CPU
     pub npu_info: Option<NpuInfo>,
     pub has_npu: bool,
     pub theme: Theme,
@@ -156,7 +156,7 @@ impl App {
             section: Section::Gpu,
             hist_cpu: History::new(HISTORY_CAPACITY),
             hist_npu: History::new(HISTORY_CAPACITY),
-            hist_cores: Vec::new(),
+            hist_cores: Default::default(),
             npu_info,
             has_npu,
             theme,
@@ -261,17 +261,23 @@ impl App {
         self.cpu.tick();
         self.mem.tick();
 
-        // CPU history
-        self.hist_cpu.push(self.cpu.cpu_percent.round() as u64);
-
-        // per-core history
-        if self.hist_cores.len() != self.cpu.per_core_percent.len() {
-            self.hist_cores = (0..self.cpu.per_core_percent.len())
-                .map(|_| History::new(HISTORY_CAPACITY))
-                .collect();
+        if let Some(percent) = self.cpu.cpu_percent {
+            self.hist_cpu.push(percent.round() as u64);
         }
-        for (i, p) in self.cpu.per_core_percent.iter().enumerate() {
-            self.hist_cores[i].push(p.round() as u64);
+        self.hist_cores.retain(|id, _| {
+            self.cpu
+                .cores
+                .binary_search_by_key(id, |core| core.id)
+                .is_ok()
+        });
+        for core in &self.cpu.cores {
+            let history = self
+                .hist_cores
+                .entry(core.id)
+                .or_insert_with(|| History::new(HISTORY_CAPACITY));
+            if let Some(percent) = core.percent {
+                history.push(percent.round() as u64);
+            }
         }
 
         // GPU / MEM history per device. Leave sleeping-device histories
