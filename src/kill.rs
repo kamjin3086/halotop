@@ -13,6 +13,7 @@ use std::io;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KillTarget {
     pub pid: i32,
+    pub start_ticks: u64,
     pub name: String,
     pub total_kb: u64,
     pub mem_kb: u64,

@@ -30,6 +30,35 @@ pub(super) fn lines(app: &App, detail: &ProcDetail, width: u16) -> Vec<Line<'sta
 
     let mut lines = Vec::with_capacity(8);
 
+    lines.push(field_pairs(
+        "mem",
+        &[
+            ("RSS", fmt_kib(Some(detail.rss_kb))),
+            (
+                "PSS",
+                detail
+                    .pss_kb
+                    .map(|pss| fmt_kib(Some(pss)))
+                    .unwrap_or_else(|| "-".into()),
+            ),
+            ("HWM", fmt_kib(Some(detail.hwm_kb))),
+            ("SWAP", fmt_kib(Some(detail.swap_kb))),
+            ("VmSize", fmt_kib(Some(detail.vm_size_kb))),
+        ],
+        dim,
+        value,
+    ));
+
+    // The command line is the reason this pane exists, so it may use two rows.
+    let cmd_rows = wrap(&detail.cmd, available, 2);
+    lines.push(field("cmd", cmd_rows[0].clone(), dim, value));
+    if let Some(continuation) = cmd_rows.get(1) {
+        lines.push(Line::from(vec![
+            Span::raw(" ".repeat(GUTTER)),
+            Span::styled(continuation.clone(), value),
+        ]));
+    }
+
     // Identity: everything that describes *what* this process is.
     let mut identity = vec![
         ("uid", detail.uid.to_string()),
@@ -61,35 +90,6 @@ pub(super) fn lines(app: &App, detail: &ProcDetail, width: u16) -> Vec<Line<'sta
     lines.push(field(
         "cwd",
         clip(detail.cwd.as_deref().unwrap_or("-"), available),
-        dim,
-        value,
-    ));
-
-    // The command line is the reason this pane exists, so it may use two rows.
-    let cmd_rows = wrap(&detail.cmd, available, 2);
-    lines.push(field("cmd", cmd_rows[0].clone(), dim, value));
-    if let Some(continuation) = cmd_rows.get(1) {
-        lines.push(Line::from(vec![
-            Span::raw(" ".repeat(GUTTER)),
-            Span::styled(continuation.clone(), value),
-        ]));
-    }
-
-    lines.push(field_pairs(
-        "mem",
-        &[
-            ("RSS", fmt_kib(Some(detail.rss_kb))),
-            (
-                "PSS",
-                detail
-                    .pss_kb
-                    .map(|pss| fmt_kib(Some(pss)))
-                    .unwrap_or_else(|| "-".into()),
-            ),
-            ("HWM", fmt_kib(Some(detail.hwm_kb))),
-            ("SWAP", fmt_kib(Some(detail.swap_kb))),
-            ("VmSize", fmt_kib(Some(detail.vm_size_kb))),
-        ],
         dim,
         value,
     ));

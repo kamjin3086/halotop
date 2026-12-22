@@ -4,16 +4,18 @@
 //! Dashboard rows are budgeted before drawing, so charts never crowd out the table.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders};
 
 use crate::app::{App, Section};
 use crate::gauge;
 use crate::theme::SectionBox;
 
+mod chrome;
+use chrome::{draw_footer, draw_header};
 mod cpu;
 mod detail;
 mod gpu;
@@ -50,14 +52,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     );
     draw_header(f, panels.header, app);
     cpu::draw(f, panels.cpu, app);
-    gpu::draw(f, panels.gpu, app);
+    cpu::draw_memory(f, panels.mem, app);
     cpu::draw_core_grid(f, panels.cores, app, panels.cores.width);
+    gpu::draw(f, panels.gpu, app);
     if app.has_npu {
         npu::draw(f, panels.npu, app);
     }
     processes::draw(f, panels.processes, app);
     draw_footer(f, panels.footer, app);
 
+    if app.help {
+        chrome::help(f, area, app);
+    }
     // Modal last so it covers everything. Cloned because `draw` also reads
     // `&App` while the prompt lives in it.
     if let Some(target) = app.kill_prompt.clone() {
@@ -65,9 +71,23 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
+/// Rows the process table keeps whenever the terminal can spare them.
+const TABLE_MIN: u16 = 10;
+/// CPU box: two border rows plus gauge, loadavg and one history row.
+const CPU_ROWS: u16 = 5;
+/// CPU box at its smallest: title plus one summary line.
+const CPU_FOLDED_ROWS: u16 = 3;
+/// MEM box: two border rows plus avail, tmpfs, pressure, RAM, SWP, metrics.
+const MEM_ROWS: u16 = 8;
+/// One GPU: two border rows plus seven detail rows; the compact form keeps
+/// a single summary row per device.
+const GPU_EXPANDED_ROWS: u16 = 9;
+const GPU_COMPACT_ROWS: u16 = 3;
+
 struct Dashboard {
     header: Rect,
     cpu: Rect,
+    mem: Rect,
     gpu: Rect,
     cores: Rect,
     npu: Rect,
@@ -93,52 +113,53 @@ impl Dashboard {
             rest.height.min(1),
         );
         rest.height = rest.height.saturating_sub(1);
-        let summary = u16::from(npu_rows > 0);
-        // Prefer the process table to partial charts or a cut-off device list.
-        let budget = rest.height.saturating_sub(10 + summary);
         let devices = devices.clamp(1, u16::MAX as usize / 8) as u16;
-        let compact_gpu = 2 + devices;
-        let pair = area.width >= 120
-            && !cpu_folded
-            && !gpu_folded
-            && devices == 1
-            && rest.height >= 15 + summary;
-        let (cpu, gpu) = if pair {
-            let band = take_rows(&mut rest, 9);
-            let [left, right] =
-                Layout::horizontal([Constraint::Percentage(50), Constraint::Fill(1)]).areas(band);
-            (left, right)
+        // Wide terminals with one GPU keep two stable columns: CPU plus core
+        // grid on the left, MEM above GPU on the right. Folding the GPU only
+        // shrinks its own column; folding the CPU ends the pairing.
+        let pair = area.width >= 120 && devices == 1 && !cpu_folded;
+        let grid_columns = if pair { area.width / 2 } else { area.width };
+        let grid_rows = if cores > 0 && !cpu_folded {
+            cpu::grid_dimensions(cores, grid_columns.saturating_sub(2)).1 as u16
         } else {
-            let cpu_rows = if cpu_folded || rest.height < 8 + compact_gpu + summary + 6 {
-                3
-            } else if budget < 9 + compact_gpu {
-                8
-            } else {
-                9
-            };
+            0
+        };
+        let paired = if pair {
+            paired_band(rest.height, grid_rows, gpu_folded, npu_rows)
+        } else {
+            None
+        };
+        let (cpu, mem, gpu, cores, npu_height) = if let Some((band, grid, gpu_rows, npu)) = paired {
+            let left = area.width / 2;
+            let cpu = Rect::new(rest.x, rest.y, left, CPU_ROWS);
+            let cores = Rect::new(rest.x + 1, cpu.bottom(), left.saturating_sub(2), grid);
+            let mem = Rect::new(rest.x + left, rest.y, area.width - left, MEM_ROWS);
+            let gpu = Rect::new(mem.x, mem.bottom(), mem.width, gpu_rows);
+            rest.y += band;
+            rest.height = rest.height.saturating_sub(band);
+            (cpu, mem, gpu, cores, npu)
+        } else {
+            let (cpu_rows, grid, mem_rows, gpu_rows, npu) = stacked_rows(
+                rest.height,
+                grid_rows,
+                devices,
+                npu_rows,
+                cpu_folded,
+                gpu_folded,
+            );
             let cpu = take_rows(&mut rest, cpu_rows);
-            let expanded_gpu = 2 + 7 * devices;
-            let rows = if !gpu_folded && cpu_rows + expanded_gpu <= budget {
-                expanded_gpu
-            } else {
-                compact_gpu.min(rest.height.saturating_sub(6 + summary).max(3))
-            };
-            (cpu, take_rows(&mut rest, rows))
+            let mut cores = take_rows(&mut rest, grid);
+            cores.x = cores.x.saturating_add(1);
+            cores.width = cores.width.saturating_sub(2);
+            let mem = take_rows(&mut rest, mem_rows);
+            let gpu = take_rows(&mut rest, gpu_rows);
+            (cpu, mem, gpu, cores, npu)
         };
-        let npu_height = if npu_rows + 7 <= rest.height {
-            npu_rows
-        } else {
-            summary
-        };
-        let grid = cpu::grid_dimensions(cores, area.width.saturating_sub(2)).1 as u16;
-        let show_grid = cores > 0 && !cpu_folded && grid + npu_height + 10 <= rest.height;
-        let mut cores = take_rows(&mut rest, if show_grid { grid } else { 0 });
-        cores.x = cores.x.saturating_add(1);
-        cores.width = cores.width.saturating_sub(2);
         let npu = take_rows(&mut rest, npu_height);
         Self {
             header,
             cpu,
+            mem,
             gpu,
             cores,
             npu,
@@ -146,6 +167,87 @@ impl Dashboard {
             footer,
         }
     }
+}
+
+/// Paired two-column band height for one GPU. Candidates drop the core grid
+/// first, then the GPU detail; `None` means the pair cannot keep the table
+/// floor and the caller stacks instead.
+fn paired_band(
+    rest_height: u16,
+    grid_rows: u16,
+    gpu_folded: bool,
+    npu_rows: u16,
+) -> Option<(u16, u16, u16, u16)> {
+    let candidates: &[(u16, u16)] = if gpu_folded {
+        &[(grid_rows, GPU_COMPACT_ROWS), (0, GPU_COMPACT_ROWS)]
+    } else {
+        &[
+            (grid_rows, GPU_EXPANDED_ROWS),
+            (0, GPU_EXPANDED_ROWS),
+            (0, GPU_COMPACT_ROWS),
+        ]
+    };
+    for &(grid, gpu_rows) in candidates {
+        let band = (CPU_ROWS + grid).max(MEM_ROWS + gpu_rows);
+        let npu = if npu_rows == 0 {
+            0
+        } else if band + npu_rows + TABLE_MIN <= rest_height {
+            npu_rows
+        } else {
+            1
+        };
+        if band + npu + TABLE_MIN <= rest_height {
+            return Some((band, grid, gpu_rows, npu));
+        }
+    }
+    None
+}
+
+/// Stacked column heights. Degrades in a fixed order — core grid, GPU
+/// detail, MEM detail, CPU detail, NPU detail, the MEM box — so the process
+/// table keeps `TABLE_MIN` rows whenever the terminal can spare them.
+fn stacked_rows(
+    rest_height: u16,
+    grid_rows: u16,
+    devices: u16,
+    npu_rows: u16,
+    cpu_folded: bool,
+    gpu_folded: bool,
+) -> (u16, u16, u16, u16, u16) {
+    let gpu_expanded = 2 + 7 * devices;
+    let gpu_compact = 2 + devices;
+    let cap = rest_height.saturating_sub(TABLE_MIN);
+    let mut cpu = if cpu_folded {
+        CPU_FOLDED_ROWS
+    } else {
+        CPU_ROWS
+    };
+    let mut grid = grid_rows;
+    let mut mem = MEM_ROWS;
+    let mut gpu = if gpu_folded {
+        gpu_compact
+    } else {
+        gpu_expanded
+    };
+    let mut npu = npu_rows;
+    while cpu + grid + mem + gpu + npu > cap {
+        if grid > 0 {
+            grid = 0;
+        } else if gpu > gpu_compact {
+            gpu = gpu_compact;
+        } else if cpu > CPU_FOLDED_ROWS {
+            cpu = if cpu > 4 { 4 } else { CPU_FOLDED_ROWS };
+        } else if mem > 3 {
+            mem = if mem > 5 { 5 } else { 3 };
+        } else if npu > 1 {
+            npu = 1;
+        } else if mem > 0 {
+            mem = 0;
+        } else {
+            break;
+        }
+    }
+    (cpu, grid, mem, gpu, npu)
 }
 
 fn take_rows(rest: &mut Rect, wanted: u16) -> Rect {
@@ -185,152 +287,167 @@ fn collapse_indicator(collapsed: bool) -> &'static str {
     if collapsed { "▸" } else { "▾" }
 }
 
+/// The MEM panel is informational, not a focusable section: it never takes
+/// the focus highlight and carries no collapse indicator.
+pub(super) fn mem_block(app: &App) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_set(border::ROUNDED)
+        .border_style(Style::default().fg(app.theme.box_color(SectionBox::Cpu)))
+        .title(Span::styled(
+            " MEM ",
+            Style::default()
+                .fg(app.theme.title())
+                .add_modifier(Modifier::BOLD),
+        ))
+}
+
 fn render_bar(app: &App, bar: gauge::Bar<'_>) -> Line<'static> {
     gauge::bar(bar, &app.theme, gauge::block_style(app.block_style))
 }
 
-// ---------- header ----------
-
-fn draw_header(f: &mut Frame, area: Rect, app: &App) {
-    let now = clock_string();
-    let line = Line::from(vec![
-        Span::styled(
-            " amdtop ",
-            Style::default()
-                .fg(app.theme.hi_fg())
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                " {} device{} ",
-                app.gpus.len(),
-                if app.gpus.len() == 1 { "" } else { "s" }
-            ),
-            Style::default().fg(app.theme.graph_text()),
-        ),
-        Span::styled(
-            format!(" {now} "),
-            Style::default().fg(app.theme.graph_text()),
-        ),
-    ]);
-    f.render_widget(Paragraph::new(line), area);
-}
-
-fn clock_string() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    let (m, d, hh, mm, ss) = civil(secs);
-    format!("{m:02} {d:02} {hh:02}:{mm:02}:{ss:02} UTC")
-}
-
-fn civil(secs: u64) -> (u64, u64, u64, u64, u64) {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-    let z = days as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (m, d, hh, mm, ss)
-}
-
-// ---------- footer ----------
-
-fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
-    let bg = app.theme.selected_bg();
-    let key = Style::default()
-        .fg(app.theme.hi_fg())
-        .add_modifier(Modifier::BOLD)
-        .bg(bg);
-    let lbl = Style::default().fg(app.theme.main_fg()).bg(bg);
-    let mut spans = vec![
-        Span::styled(" q/ctrl-c ", key),
-        Span::styled("quit  ", lbl),
-        Span::styled("tab ", key),
-        Span::styled("section  ", lbl),
-        Span::styled("space ", key),
-        Span::styled("collapse  ", lbl),
-    ];
-
-    if app.section == Section::Processes {
-        // While the process table is focused its keys matter more than the
-        // theme/block shortcuts, and the narrower footer never gets clipped.
-        spans.extend([
-            Span::styled(" d ", key),
-            Span::styled("detail  ", lbl),
-            Span::styled(" x ", key),
-            Span::styled("stop  ", lbl),
-            Span::styled("←/→ ", key),
-            Span::styled("sort  ", lbl),
-        ]);
-        // Only offer the escape hatch while a column sort is actually active.
-        if app.proc_sort.is_some() {
-            spans.extend([Span::styled(" Esc ", key), Span::styled("clear  ", lbl)]);
-        }
-        spans.extend([Span::styled("a ", key), Span::styled("all/gpu", lbl)]);
-    } else {
-        spans.extend([
-            Span::styled("t/T ", key),
-            Span::styled("theme ", lbl),
-            Span::styled(
-                format!("{} ", app.theme_name),
-                Style::default()
-                    .fg(app.theme.selected_fg())
-                    .add_modifier(Modifier::BOLD)
-                    .bg(bg),
-            ),
-            Span::styled(" b ", key),
-            Span::styled("blocks ", lbl),
-            Span::styled(
-                format!("{} ", app.block_style_name()),
-                Style::default()
-                    .fg(app.theme.selected_fg())
-                    .add_modifier(Modifier::BOLD)
-                    .bg(bg),
-            ),
-        ]);
-    }
-
-    f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
-        area,
-    );
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{civil, collapse_indicator};
+    use super::{Dashboard, Rect, collapse_indicator};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn row_text(buf: &ratatui::buffer::Buffer, width: u16, y: u16) -> String {
+        let start = y as usize * width as usize;
+        buf.content()[start..start + width as usize]
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    fn find_row(buf: &ratatui::buffer::Buffer, width: u16, needle: &str) -> Option<u16> {
+        (0..buf.area().height).find(|&y| row_text(buf, width, y).contains(needle))
+    }
+
+    /// Cell x of `needle` on row `y`. Byte offsets are useless here: braille
+    /// glyphs are three bytes each, so positions must come from cells.
+    fn cell_x_of(buf: &ratatui::buffer::Buffer, width: u16, y: u16, needle: &str) -> u16 {
+        let letters: Vec<char> = needle.chars().collect();
+        let start = y as usize * width as usize;
+        let row = &buf.content()[start..start + width as usize];
+        (0..row.len())
+            .find(|&x| {
+                x + letters.len() <= row.len()
+                    && letters
+                        .iter()
+                        .enumerate()
+                        .all(|(i, letter)| row[x + i].symbol().starts_with(*letter))
+            })
+            .expect("needle rendered") as u16
+    }
+
+    /// Deterministic app for render checks: no GPU or NPU, default theme,
+    /// swap filled but quiet, and one idle plus one busy core when the host
+    /// exposes at least one CPU line.
+    fn test_app() -> crate::app::App {
+        let mut app = crate::app::App::init();
+        app.gpus.clear();
+        app.has_npu = false;
+        app.npu_info = None;
+        app.collapse = crate::config::CollapseState::default();
+        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.cpu_model = "Test CPU".to_string();
+        app.cpu.tick();
+        for (index, core) in app.cpu.cores.iter_mut().enumerate() {
+            core.percent = Some(if index == 0 { 0.0 } else { 42.0 });
+        }
+        for id in app.cpu.cores.iter().map(|core| core.id).collect::<Vec<_>>() {
+            app.hist_cores
+                .entry(id)
+                .or_insert_with(|| crate::history::History::new(4));
+        }
+        app.mem.mem_total_kb = 32 << 20;
+        app.mem.mem_avail_kb = 20 << 20;
+        app.mem.has_swap_info = true;
+        app.mem.swap_total_kb = 8 << 20;
+        app.mem.swap_free_kb = 7 << 20;
+        app.mem.activity.psi10 = Some(0.0);
+        app.mem.activity.swap_kbps = Some((0, 0));
+        app
+    }
+
+    #[test]
+    fn wide_terminals_keep_stable_two_columns_with_the_grid_under_cpu() {
+        for w in [120u16, 160, 206] {
+            let h = 56;
+            let p = Dashboard::new(Rect::new(0, 0, w, h), 32, 1, 1, false, false);
+            // Two stable columns: CPU left, MEM above GPU on the right.
+            assert_eq!(p.cpu.x, 0, "{w}");
+            assert_eq!(p.mem.x, w / 2, "{w}");
+            assert_eq!(p.cpu.y, p.mem.y, "{w}");
+            assert_eq!(p.mem.height, 8, "{w}");
+            assert_eq!(p.gpu.y, p.mem.bottom(), "{w}");
+            assert!(matches!(p.gpu.height, 3 | 9), "{w}");
+            // The per-core grid sits directly below the CPU box, never after
+            // the GPU, and is never partial.
+            let grid = super::cpu::grid_dimensions(32, w / 2 - 2).1 as u16;
+            assert_eq!(p.cores.height, grid, "{w}");
+            assert_eq!(p.cores.y, p.cpu.bottom(), "{w}");
+            // The grid lives in the CPU column, never in the GPU column.
+            assert!(p.cores.x < p.mem.x, "{w}");
+            // The table keeps its floor and reaches the footer.
+            assert!(p.processes.height >= 10, "{w}");
+            assert_eq!(p.processes.bottom(), h - 1);
+        }
+    }
+
+    #[test]
+    fn folding_the_gpu_shrinks_only_its_column_and_frees_rows_for_the_table() {
+        let unfolded = Dashboard::new(Rect::new(0, 0, 206, 56), 32, 1, 1, false, false);
+        let folded = Dashboard::new(Rect::new(0, 0, 206, 56), 32, 1, 1, false, true);
+        // The two-column shape survives the fold; only the GPU column shrinks.
+        assert_eq!(folded.cpu.y, folded.mem.y);
+        assert_eq!(folded.mem.height, 8);
+        assert_eq!(folded.gpu.height, 3);
+        assert_eq!(folded.cores.y, folded.cpu.bottom());
+        // The reclaimed rows reach the process table instead of blank space.
+        assert!(folded.processes.height > unfolded.processes.height);
+        assert_eq!(folded.processes.bottom(), 55);
+    }
+
+    #[test]
+    fn narrow_terminals_stack_in_resource_order_and_protect_the_table() {
+        for w in [60, 80, 100] {
+            for h in 20..=40 {
+                let p = Dashboard::new(Rect::new(0, 0, w, h), 32, 2, 1, false, false);
+                // Stack order: CPU, grid (when shown), MEM, GPU, NPU, table.
+                assert!(p.cpu.y <= p.mem.y, "{w}x{h}");
+                assert!(p.mem.y <= p.gpu.y, "{w}x{h}");
+                assert!(p.gpu.y <= p.npu.y, "{w}x{h}");
+                assert!(p.npu.y <= p.processes.y, "{w}x{h}");
+                if p.cores.height > 0 {
+                    assert_eq!(p.cores.y, p.cpu.bottom(), "{w}x{h}");
+                    assert!(p.cores.y < p.mem.y, "{w}x{h}");
+                }
+                assert!(p.processes.height >= 6, "{w}x{h}");
+                assert_eq!(p.processes.bottom(), h - 1);
+            }
+        }
+    }
 
     #[test]
     fn dashboard_reserves_process_rows_and_only_shows_complete_core_grids() {
-        use super::{Dashboard, Rect};
         for (w, h) in [(80, 24), (100, 30), (120, 32), (206, 56)] {
             let panels = Dashboard::new(Rect::new(0, 0, w, h), 32, 1, 1, false, false);
-            assert!(panels.processes.height >= 10);
-            assert_eq!(panels.cpu.y == panels.gpu.y, w >= 120);
-            assert!(panels.cpu.height >= 8);
-            assert!(panels.gpu.height >= 3);
+            assert!(panels.processes.height >= 10, "{w}x{h}");
             assert_eq!(panels.npu.height, 1);
             assert_eq!(panels.processes.bottom(), h - 1);
-            if w == 206 {
-                assert_eq!(panels.cores.height, 4);
+            if w >= 120 {
+                assert_eq!(panels.cpu.y, panels.mem.y, "{w}x{h}");
             }
-            if w == 80 {
-                assert_eq!(panels.cores.height, 0);
+            if panels.cores.height > 0 {
+                assert_eq!(panels.cores.y, panels.cpu.bottom(), "{w}x{h}");
             }
         }
     }
 
     #[test]
     fn short_terminals_keep_process_rows_and_each_gpu_summary() {
-        use super::{Dashboard, Rect};
         for height in 16..=32 {
             let p = Dashboard::new(Rect::new(0, 0, 80, height), 32, 2, 1, false, false);
             assert!(p.processes.height >= 6, "{height}");
@@ -339,9 +456,52 @@ mod tests {
     }
 
     #[test]
-    fn civil_converts_known_utc_timestamps() {
-        assert_eq!(civil(0), (1, 1, 0, 0, 0));
-        assert_eq!(civil(951_782_400), (2, 29, 0, 0, 0));
+    fn render_puts_memory_above_gpu_and_deemphasizes_idle_cores() {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        let mem_title = find_row(buf, width, "MEM").expect("MEM panel title");
+        let avail = find_row(buf, width, "avail").expect("RAM avail row");
+        let gpu_title = find_row(buf, width, "GPU").expect("GPU panel title");
+        assert!(mem_title < avail && avail < gpu_title);
+        // Quiet swap (no traffic, no pressure) renders dim.
+        let swp = find_row(buf, width, "SWP").expect("SWP gauge");
+        let swp_x = cell_x_of(buf, width, swp, "SWP");
+        assert_eq!(buf.cell((swp_x, swp)).unwrap().fg, app.theme.inactive_fg());
+        // The idle core is dimmed and shows one decimal; the busy core is not.
+        if let Some(c0) = find_row(buf, width, "C0") {
+            let text = row_text(buf, width, c0);
+            let c0_x = cell_x_of(buf, width, c0, "C0");
+            assert_eq!(buf.cell((c0_x, c0)).unwrap().fg, app.theme.inactive_fg());
+            assert!(text.contains("0.0%"), "{c0}: {text}");
+            if let Some(c1) = find_row(buf, width, "C1") {
+                let c1_x = cell_x_of(buf, width, c1, "C1");
+                assert_ne!(buf.cell((c1_x, c1)).unwrap().fg, app.theme.inactive_fg());
+            }
+        }
+    }
+
+    #[test]
+    fn render_marks_swap_traffic_and_survives_tiny_terminals() {
+        let mut app = test_app();
+        app.mem.activity.swap_kbps = Some((16, 0));
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        let swp = find_row(buf, width, "SWP").expect("SWP gauge");
+        let swp_x = cell_x_of(buf, width, swp, "SWP");
+        assert_ne!(buf.cell((swp_x, swp)).unwrap().fg, app.theme.inactive_fg());
+
+        for (w, h) in [(40, 10), (80, 16), (120, 22)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+            let footer = row_text(terminal.backend().buffer(), w, h - 1);
+            assert!(footer.contains("q quit"), "{w}x{h}: {footer}");
+            assert!(footer.contains("? help"), "{w}x{h}: {footer}");
+        }
     }
 
     #[test]

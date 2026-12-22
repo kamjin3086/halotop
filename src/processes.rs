@@ -13,8 +13,9 @@
 //! few megabytes.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -39,9 +40,9 @@ impl SortKey {
         SortKey::Total,
         SortKey::Mem,
         SortKey::Cpu,
-        SortKey::Swap,
-        SortKey::Vram,
         SortKey::Gtt,
+        SortKey::Vram,
+        SortKey::Swap,
         SortKey::Gfx,
         SortKey::Compute,
         SortKey::Dma,
@@ -64,8 +65,8 @@ impl SortKey {
     /// Short header label (without the direction arrow).
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Total => "TOTAL",
-            SortKey::Mem => "MEM",
+            SortKey::Total => "SUM≈",
+            SortKey::Mem => "RSS",
             SortKey::Swap => "SWAP",
             SortKey::Vram => "VRAM",
             SortKey::Gtt => "GTT",
@@ -99,6 +100,8 @@ impl SortKey {
 /// GPU side of a process, lifted from `libamdgpu_top`'s fdinfo snapshot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GpuProc {
+    /// KFD queues or unreadable clients can be active without DRM engine times.
+    pub engine_gap: bool,
     pub gpu_index: usize,
     pub vram_kb: u64,
     pub gtt_kb: u64,
@@ -114,6 +117,7 @@ impl GpuProc {
         self.gfx = self.gfx.max(other.gfx);
         self.compute = self.compute.max(other.compute);
         self.dma = self.dma.max(other.dma);
+        self.engine_gap |= other.engine_gap;
     }
 }
 
@@ -126,6 +130,23 @@ pub struct CpuTicks {
     pub start_ticks: u64,
 }
 
+/// One RSS observation for one process lifetime.
+#[derive(Debug)]
+struct RssSample {
+    /// Sampler clock reading when the sample was taken.
+    at: Duration,
+    rss_kb: u64,
+}
+
+/// RSS samples kept per process lifetime. At the panel's 1 s interval this
+/// covers a little over a minute, enough for a 60 s baseline with one spare.
+const RSS_HISTORY_LIMIT: usize = 61;
+/// A baseline must be at least this old before its RSS is compared against,
+/// so a freshly seen process reports `None` instead of a warm-up artifact.
+const RSS_BASELINE_MIN_AGE: Duration = Duration::from_secs(60);
+/// `/proc/<pid>/cmdline` reads stop here; longer argument lists are cut off.
+const CMDLINE_LIMIT: u64 = 4096;
+
 /// Turns the absolute CPU counters in `/proc/<pid>/stat` into "how much CPU did
 /// this process use during the last sampling interval".
 ///
@@ -136,6 +157,15 @@ pub struct CpuTicks {
 #[derive(Debug, Default)]
 pub struct ProcessCpuSampler {
     previous: HashMap<i32, CpuTicks>,
+    /// Read `/proc/<pid>/cmdline` during collection. Off by default: the
+    /// panel only needs command strings when a view asks for them.
+    pub capture_commands: bool,
+    /// Sampling clock advanced by each collection interval; RSS trend ages
+    /// are measured against it.
+    elapsed: Duration,
+    /// RSS history keyed by process lifetime, so a reused pid warms up again
+    /// instead of inheriting the previous owner's baseline.
+    rss_history: HashMap<(i32, u64), VecDeque<RssSample>>,
 }
 
 impl ProcessCpuSampler {
@@ -173,6 +203,62 @@ impl ProcessCpuSampler {
         self.previous = current;
         usage
     }
+
+    /// Record one RSS sample per live process and return the signed change
+    /// against the newest baseline at least `RSS_BASELINE_MIN_AGE` old.
+    ///
+    /// History is keyed by process lifetime, so a reused pid warms up again
+    /// instead of comparing against the previous owner. Histories of
+    /// departed processes are pruned, and each lifetime keeps at most
+    /// `RSS_HISTORY_LIMIT` samples, dropping the oldest ones. Processes
+    /// without CPU ticks (unknown lifetime) get no samples and no delta.
+    fn track_rss(
+        &mut self,
+        counters: &HashMap<i32, CpuTicks>,
+        rss_kb: &HashMap<i32, u64>,
+        interval: Duration,
+    ) -> HashMap<i32, i64> {
+        self.elapsed += interval;
+
+        self.rss_history.retain(|&(pid, start_ticks), _| {
+            counters
+                .get(&pid)
+                .is_some_and(|ticks| ticks.start_ticks == start_ticks)
+        });
+
+        let mut deltas = HashMap::with_capacity(rss_kb.len());
+        for (&pid, ticks) in counters {
+            let Some(rss) = rss_kb.get(&pid) else {
+                continue;
+            };
+            let history = self
+                .rss_history
+                .entry((pid, ticks.start_ticks))
+                .or_default();
+            history.push_back(RssSample {
+                at: self.elapsed,
+                rss_kb: *rss,
+            });
+            while history.len() > RSS_HISTORY_LIMIT {
+                history.pop_front();
+            }
+            let delta = history
+                .iter()
+                .rev()
+                .find(|sample| self.elapsed.saturating_sub(sample.at) >= RSS_BASELINE_MIN_AGE)
+                // A long pause should produce a gap, not relabel an older delta as one minute.
+                .filter(|sample| {
+                    self.elapsed.saturating_sub(sample.at)
+                        <= RSS_BASELINE_MIN_AGE + Duration::from_secs(2)
+                })
+                .map(|sample| signed_kb_delta(*rss, sample.rss_kb));
+            if let Some(delta) = delta {
+                deltas.insert(pid, delta);
+            }
+        }
+
+        deltas
+    }
 }
 
 /// One row of the PROCESSES table.
@@ -192,6 +278,16 @@ pub struct ProcRow {
     pub cpu_percent: Option<f32>,
     /// `None` for processes that do not hold GPU memory.
     pub gpu: Option<GpuProc>,
+    /// `starttime` in clock ticks of the observed process lifetime; `None`
+    /// for kernel threads and processes whose `stat` could not be read.
+    pub start_ticks: Option<u64>,
+    /// Signed RSS change in KiB against the newest baseline at least 60 s
+    /// old. `None` while a process is warming up, after its lifetime resets
+    /// (pid reuse), or when its start time is unknown.
+    pub rss_delta_kb: Option<i64>,
+    /// Command line, populated only when `ProcessCpuSampler::capture_commands`
+    /// is enabled; empty otherwise.
+    pub command: String,
 }
 
 impl ProcRow {
@@ -336,6 +432,10 @@ pub fn merge_rows(
             swap_kb: status.swap_kb,
             cpu_percent: cpu.get(&pid).copied(),
             gpu,
+            // Filled in by `collect_from`, which owns the CpuTicks and RSS history.
+            start_ticks: None,
+            rss_delta_kb: None,
+            command: String::new(),
         });
     }
 
@@ -445,6 +545,38 @@ const STAT_STARTTIME: usize = 19;
 fn stat_fields(stat: &str) -> Option<Vec<&str>> {
     let close = stat.rfind(')')?;
     Some(stat[close + 1..].split_whitespace().collect())
+}
+
+/// Flatten a `/proc/<pid>/cmdline` read into one display line: the NUL
+/// argument separators and any other control character become plain spaces.
+fn clean_command(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .split(|c: char| c.is_control())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Read at most `CMDLINE_LIMIT` bytes of `/proc/<pid>/cmdline`. A missing or
+/// unreadable file (process exited, pid hidden from us) yields an empty
+/// string instead of an error.
+pub(crate) fn read_command(root: &Path, pid: i32) -> String {
+    let Ok(file) = fs::File::open(root.join(pid.to_string()).join("cmdline")) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    if file.take(CMDLINE_LIMIT).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    clean_command(&bytes)
+}
+
+/// Signed KiB change between two RSS readings. Saturates instead of wrapping
+/// so an absurd reading cannot flip the sign of the trend.
+fn signed_kb_delta(current: u64, baseline: u64) -> i64 {
+    i64::try_from(current)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(i64::try_from(baseline).unwrap_or(i64::MAX))
 }
 
 /// Join a NUL-separated `/proc/<pid>/cmdline` into one readable line.
@@ -766,8 +898,21 @@ fn collect_from(
         }
     }
 
+    let rss_kb: HashMap<i32, u64> = statuses
+        .iter()
+        .map(|(pid, status)| (*pid, status.rss_kb))
+        .collect();
+    let trends = cpu.track_rss(&counters, &rss_kb, interval);
     let usage = cpu.sample(counters, interval, clock_ticks_per_second());
-    merge_rows(statuses, &usage, gpu)
+    let mut rows = merge_rows(statuses, &usage, gpu);
+    for row in &mut rows {
+        row.start_ticks = cpu.previous.get(&row.pid).map(|ticks| ticks.start_ticks);
+        row.rss_delta_kb = trends.get(&row.pid).copied();
+        if cpu.capture_commands {
+            row.command = read_command(root, row.pid);
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -846,6 +991,7 @@ Threads:\t37
             swap_kb: 200,
             cpu_percent: None,
             gpu: Some(gpu_proc(300, 400)),
+            ..ProcRow::default()
         };
 
         assert_eq!(row.total_kb(), 1000);
@@ -861,6 +1007,7 @@ Threads:\t37
             swap_kb: 1_400_000,
             cpu_percent: None,
             gpu: None,
+            ..ProcRow::default()
         };
 
         assert_eq!(row.total_kb(), 1_432_000);
@@ -1436,5 +1583,229 @@ Threads:\t37
         );
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rss_delta_warms_up_then_tracks_signed_change() {
+        let mut sampler = ProcessCpuSampler::default();
+        let counters = HashMap::from([(
+            7,
+            CpuTicks {
+                ticks: 500,
+                start_ticks: 100,
+            },
+        )]);
+        let steady = HashMap::from([(7, 1_000)]);
+
+        for _ in 0..60 {
+            let deltas = sampler.track_rss(&counters, &steady, Duration::from_secs(1));
+            assert!(!deltas.contains_key(&7), "the first minute is warm-up");
+        }
+
+        // On the 61st second the sample taken at 1 s is exactly 60 s old.
+        let grown = HashMap::from([(7, 1_400)]);
+        let deltas = sampler.track_rss(&counters, &grown, Duration::from_secs(1));
+        assert_eq!(deltas.get(&7), Some(&400), "RSS growth is a positive delta");
+
+        // The next second compares against the sample taken at 2 s.
+        let shrunk = HashMap::from([(7, 900)]);
+        let deltas = sampler.track_rss(&counters, &shrunk, Duration::from_secs(1));
+        assert_eq!(
+            deltas.get(&7),
+            Some(&-100),
+            "RSS shrink is a negative delta"
+        );
+    }
+
+    #[test]
+    fn reused_pid_warms_up_again_and_drops_the_old_baseline() {
+        let mut sampler = ProcessCpuSampler::default();
+        let first_owner = HashMap::from([(
+            7,
+            CpuTicks {
+                ticks: 100,
+                start_ticks: 1_000,
+            },
+        )]);
+        let steady = HashMap::from([(7, 2_000)]);
+        for _ in 0..61 {
+            sampler.track_rss(&first_owner, &steady, Duration::from_secs(1));
+        }
+        assert!(sampler.rss_history.contains_key(&(7, 1_000)));
+
+        // The pid is reused by a new process with a different start time.
+        let new_owner = HashMap::from([(
+            7,
+            CpuTicks {
+                ticks: 10,
+                start_ticks: 9_000,
+            },
+        )]);
+        let deltas = sampler.track_rss(
+            &new_owner,
+            &HashMap::from([(7, 50)]),
+            Duration::from_secs(1),
+        );
+        assert_eq!(
+            deltas.get(&7),
+            None,
+            "a reused pid must not inherit the old baseline"
+        );
+        assert!(
+            !sampler.rss_history.contains_key(&(7, 1_000)),
+            "the departed lifetime is pruned"
+        );
+        assert!(sampler.rss_history.contains_key(&(7, 9_000)));
+    }
+
+    #[test]
+    fn departed_processes_are_pruned_and_history_is_bounded() {
+        let mut sampler = ProcessCpuSampler::default();
+        let counters = HashMap::from([(
+            7,
+            CpuTicks {
+                ticks: 1,
+                start_ticks: 2,
+            },
+        )]);
+        let steady = HashMap::from([(7, 300)]);
+        for _ in 0..70 {
+            sampler.track_rss(&counters, &steady, Duration::from_secs(1));
+        }
+        assert_eq!(
+            sampler
+                .rss_history
+                .get(&(7, 2))
+                .map(|history| history.len()),
+            Some(RSS_HISTORY_LIMIT),
+            "history is bounded to ~61 samples per lifetime"
+        );
+
+        // The process exits: its history goes away and no delta is reported.
+        let deltas = sampler.track_rss(&HashMap::new(), &HashMap::new(), Duration::from_secs(1));
+        assert!(deltas.is_empty());
+        assert!(sampler.rss_history.is_empty());
+
+        // A process without readable stat data has an unknown lifetime: no samples.
+        let deltas = sampler.track_rss(
+            &HashMap::new(),
+            &HashMap::from([(8, 100)]),
+            Duration::from_secs(1),
+        );
+        assert!(deltas.is_empty());
+        assert!(sampler.rss_history.is_empty());
+    }
+
+    #[test]
+    fn a_long_pause_is_not_a_sixty_second_trend() {
+        let mut cpu = ProcessCpuSampler::default();
+        let counters = HashMap::from([(5, ticks(10, 42))]);
+        cpu.track_rss(&counters, &HashMap::from([(5, 10)]), TICK);
+        assert!(
+            cpu.track_rss(
+                &counters,
+                &HashMap::from([(5, 200)]),
+                Duration::from_secs(180)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn collect_from_attaches_start_ticks_and_command_only_when_requested() {
+        let root =
+            std::env::temp_dir().join(format!("amdtop-process-trends-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("42")).unwrap();
+        fs::create_dir_all(root.join("43")).unwrap();
+        fs::write(
+            root.join("42/status"),
+            "Name:\tpython3\nState:\tS\nVmRSS:\t   2048 kB\nVmSwap:\t\t   64 kB\nUid:\t1000\t1000\t1000\t1000\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("42/stat"),
+            "42 (python3) S 1 42 42 0 -1 4194560 0 0 0 0 500 300 0 0 20 0 3 0 1234 1 0 0 0 0 0 0 0 0 0 0 0 0 0 4200000 0 0 0 0 0 0 17 0 0 0 0 0 0 0\n",
+        )
+        .unwrap();
+        fs::write(root.join("42/cmdline"), b"python3\0-m\0http.server\t8080").unwrap();
+        fs::write(
+            root.join("43/status"),
+            "Name:\tkworker/0:1\nState:\tS\nVmRSS:\t\t   0 kB\nVmSwap:\t\t   0 kB\nUid:\t0\t0\t0\t0\n",
+        )
+        .unwrap();
+
+        let mut sampler = ProcessCpuSampler::default();
+        let rows = collect_from(
+            &root,
+            &mut sampler,
+            &HashMap::<i32, GpuProc>::new(),
+            Duration::from_secs(1),
+        );
+
+        let python = rows.iter().find(|row| row.pid == 42).expect("python3 row");
+        assert_eq!(python.start_ticks, Some(1_234));
+        assert_eq!(python.rss_delta_kb, None, "a fresh process is warming up");
+        assert_eq!(
+            python.command, "",
+            "command strings stay empty until requested"
+        );
+
+        let kworker = rows.iter().find(|row| row.pid == 43).expect("kworker row");
+        assert_eq!(
+            kworker.start_ticks, None,
+            "a process without stat has no lifetime"
+        );
+        assert_eq!(kworker.rss_delta_kb, None);
+
+        sampler.capture_commands = true;
+        let rows = collect_from(
+            &root,
+            &mut sampler,
+            &HashMap::<i32, GpuProc>::new(),
+            Duration::from_secs(1),
+        );
+        let python = rows.iter().find(|row| row.pid == 42).expect("python3 row");
+        assert_eq!(
+            python.command, "python3 -m http.server 8080",
+            "NUL and control characters are normalised"
+        );
+        let kworker = rows.iter().find(|row| row.pid == 43).expect("kworker row");
+        assert_eq!(kworker.command, "", "a missing cmdline is tolerated");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn command_reads_are_bounded_and_control_characters_are_normalized() {
+        assert_eq!(
+            clean_command(b"sh\0-c\0echo\thi\nthere"),
+            "sh -c echo hi there"
+        );
+        assert_eq!(clean_command(b""), "");
+
+        let root =
+            std::env::temp_dir().join(format!("amdtop-command-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("5")).unwrap();
+        fs::write(
+            root.join("5/cmdline"),
+            format!("a\0{}", "x".repeat(5_000)).into_bytes(),
+        )
+        .unwrap();
+
+        let command = read_command(&root, 5);
+        assert_eq!(
+            command,
+            format!("a {}", "x".repeat(4_094)),
+            "only the first 4096 bytes of cmdline are read"
+        );
+        assert_eq!(
+            read_command(&root, 999),
+            "",
+            "a missing cmdline yields an empty string"
+        );
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

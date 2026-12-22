@@ -12,10 +12,13 @@ use ratatui::backend::CrosstermBackend;
 mod app;
 mod config;
 mod cpu;
+mod disk;
 mod gauge;
 mod history;
 mod kill;
 mod memory;
+mod proc_groups;
+mod proc_view;
 mod processes;
 mod theme;
 mod ui;
@@ -176,72 +179,120 @@ fn is_device_refresh_key(key: &KeyEvent) -> bool {
     key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::NONE
 }
 
+/// Return true only for a request to quit. Modal input never falls through to actions.
+fn handle_key(app: &mut App, key: KeyEvent) -> io::Result<bool> {
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        return Ok(true);
+    }
+    if app.kill_prompt.is_some() {
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('y' | 'Y') => app.confirm_kill(),
+            KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => app.cancel_kill(),
+            _ => {}
+        }
+    } else if app.help {
+        if matches!(
+            key.code,
+            KeyCode::Esc | KeyCode::Char('?' | 'q') | KeyCode::Enter
+        ) {
+            app.help = false;
+        }
+    } else if app.view.editing {
+        match key.code {
+            KeyCode::Enter => app.view.editing = false,
+            KeyCode::Esc => {
+                app.view.editing = false;
+                app.view.query.clear();
+            }
+            KeyCode::Backspace => {
+                app.view.query.pop();
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                app.view.query.clear()
+            }
+            KeyCode::Char(ch) if !ch.is_control() && app.view.query.len() < 256 => {
+                app.view.query.push(ch)
+            }
+            _ => return Ok(false),
+        }
+        app.update_query();
+    } else if is_quit_key(&key) {
+        return Ok(key.code != KeyCode::Esc || !app.dismiss_top_layer());
+    } else if is_device_refresh_key(&key) {
+        if !app.paused {
+            app.refresh_devices();
+        }
+    } else {
+        match key.code {
+            KeyCode::Tab => app.next_section(),
+            KeyCode::BackTab => app.prev_section(),
+            KeyCode::Enter if app.section == app::Section::Processes && app.view.grouped => {
+                if !app.toggle_group() {
+                    app.toggle_proc_detail();
+                }
+            }
+            KeyCode::Char(' ') | KeyCode::Enter => app.toggle_collapse()?,
+            KeyCode::Char('/') => {
+                app.view.editing = true;
+                app.update_query();
+            }
+            KeyCode::Char('?') => app.help = true,
+            KeyCode::Char('p') => app.paused = !app.paused,
+            KeyCode::Char('f') => app.toggle_follow(),
+            KeyCode::Char('G') => app.toggle_groups(),
+            KeyCode::Char('e') => app.view.engines = !app.view.engines,
+            KeyCode::Char('m') => app.set_proc_sort(processes::SortKey::Mem),
+            KeyCode::Char('c') => app.set_proc_sort(processes::SortKey::Cpu),
+            KeyCode::Char('g') => app.set_proc_sort(processes::SortKey::Gtt),
+            KeyCode::Char('t') => app.cycle_theme(true)?,
+            KeyCode::Char('T') => app.cycle_theme(false)?,
+            KeyCode::Char('b') => app.cycle_block(true)?,
+            KeyCode::Char('B') => app.cycle_block(false)?,
+            // Sorting is always reachable: the PROCESSES table is the
+            // only sortable view, so there is nothing to disambiguate.
+            KeyCode::Right | KeyCode::Char('l') => app.proc_sort_right(),
+            KeyCode::Left | KeyCode::Char('h') => app.proc_sort_left(),
+            KeyCode::Char('a') => app.toggle_proc_filter(),
+            // Detail pane for the selected process.
+            KeyCode::Char('d') => app.toggle_proc_detail(),
+            // Graceful stop: opens a confirmation dialog first.
+            KeyCode::Char('x') => app.request_kill(),
+            // Row scrolling. Works without focusing the panel first so
+            // the list is usable straight after launch.
+            KeyCode::Char('j') | KeyCode::Down => app.proc_scroll(1),
+            KeyCode::Char('k') | KeyCode::Up => app.proc_scroll(-1),
+            KeyCode::PageDown => app.proc_scroll(10),
+            KeyCode::PageUp => app.proc_scroll(-10),
+            KeyCode::Home => app.proc_select_edge(false),
+            KeyCode::End => app.proc_select_edge(true),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 fn run(terminal: &mut Tui, app: &mut App) -> io::Result<()> {
     let mut sample_clock = SampleClock::new(Instant::now());
     app.sample(TICK);
     terminal.draw(|frame| ui::draw(frame, app))?;
 
     loop {
-        let timeout = sample_clock.poll_timeout(Instant::now());
+        let timeout = if app.paused {
+            TICK
+        } else {
+            sample_clock.poll_timeout(Instant::now())
+        };
         if event::poll(timeout)?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
+            && handle_key(app, key)?
         {
-            // The confirmation dialog owns the keyboard while it is open.
-            if app.kill_prompt.is_some() {
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.save_state()?;
-                    return Ok(());
-                }
-                match key.code {
-                    KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm_kill(),
-                    KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => app.cancel_kill(),
-                    KeyCode::Char('q') => app.cancel_kill(),
-                    _ => {}
-                }
-            } else if is_quit_key(&key) {
-                // Esc unwinds one layer per press: detail pane, then sort,
-                // and only quits when there is nothing left to dismiss.
-                if key.code == KeyCode::Esc && app.dismiss_top_layer() {
-                    // one layer closed, keep running
-                } else {
-                    app.save_state()?;
-                    return Ok(());
-                }
-            } else if is_device_refresh_key(&key) {
-                app.refresh_devices();
-            } else {
-                match key.code {
-                    KeyCode::Tab => app.next_section(),
-                    KeyCode::BackTab => app.prev_section(),
-                    KeyCode::Char(' ') | KeyCode::Enter => app.toggle_collapse()?,
-                    KeyCode::Char('t') => app.cycle_theme(true)?,
-                    KeyCode::Char('T') => app.cycle_theme(false)?,
-                    KeyCode::Char('b') => app.cycle_block(true)?,
-                    KeyCode::Char('B') => app.cycle_block(false)?,
-                    // Sorting is always reachable: the PROCESSES table is the
-                    // only sortable view, so there is nothing to disambiguate.
-                    KeyCode::Right | KeyCode::Char('l') => app.proc_sort_right(),
-                    KeyCode::Left | KeyCode::Char('h') => app.proc_sort_left(),
-                    KeyCode::Char('a') => app.toggle_proc_filter(),
-                    // Detail pane for the selected process.
-                    KeyCode::Char('d') => app.toggle_proc_detail(),
-                    // Graceful stop: opens a confirmation dialog first.
-                    KeyCode::Char('x') => app.request_kill(),
-                    // Row scrolling. Works without focusing the panel first so
-                    // the list is usable straight after launch.
-                    KeyCode::Char('j') | KeyCode::Down => app.proc_scroll(1),
-                    KeyCode::Char('k') | KeyCode::Up => app.proc_scroll(-1),
-                    KeyCode::PageDown => app.proc_scroll(10),
-                    KeyCode::PageUp => app.proc_scroll(-10),
-                    KeyCode::Home => app.proc_select_edge(false),
-                    KeyCode::End => app.proc_select_edge(true),
-                    _ => {}
-                }
-            }
+            app.save_state()?;
+            return Ok(());
         }
-
-        if let Some(elapsed) = sample_clock.take_due_sample(Instant::now()) {
+        if !app.paused
+            && let Some(elapsed) = sample_clock.take_due_sample(Instant::now())
+        {
             app.sample(elapsed);
         }
         terminal.draw(|frame| ui::draw(frame, app))?;

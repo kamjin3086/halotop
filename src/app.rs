@@ -83,6 +83,10 @@ pub struct App {
     pub proc_all: bool,
     /// Selected row + scroll offset for the PROCESSES table.
     pub proc_state: TableState,
+    pub view: crate::proc_view::ProcView,
+    pub disk: crate::disk::DiskSampler,
+    pub paused: bool,
+    pub help: bool,
     /// Non-empty while the "stop process?" confirmation is on screen.
     pub kill_prompt: Option<KillTarget>,
     /// `Some` while the detail pane under the table is open.
@@ -160,6 +164,10 @@ impl App {
             proc_sort,
             proc_all,
             proc_state: TableState::default(),
+            view: Default::default(),
+            disk: Default::default(),
+            paused: false,
+            help: false,
             kill_prompt: None,
             proc_detail: None,
             notice: None,
@@ -271,6 +279,7 @@ impl App {
         self.sample_processes(interval);
         self.cpu.tick();
         self.mem.tick();
+        self.disk.tick();
 
         if let Some(percent) = self.cpu.cpu_percent {
             self.hist_cpu.push(percent.round() as u64);
@@ -325,6 +334,7 @@ impl App {
             };
             for usage in &app.stat.fdinfo.proc_usage {
                 let entry = GpuProc {
+                    engine_gap: usage.is_kfd_process || usage.ids_count == 0,
                     gpu_index,
                     vram_kb: usage.usage.vram_usage,
                     gtt_kb: usage.usage.gtt_usage,
@@ -348,30 +358,87 @@ impl App {
     /// pure view on top of it, so `a` does not need a second read of `/proc`
     /// whose CPU delta would cover a fraction of the sampling interval.
     fn rebuild_proc_view(&mut self) {
-        self.proc_rows = processes::filter_rows(&self.proc_snapshot, !self.proc_all);
-        self.sort_proc_rows();
-        self.clamp_proc_selection();
+        // Search must also work immediately on a paused snapshot, without
+        // refreshing CPU baselines. Drop command data when the filter clears.
+        let capture = self.view.editing || !self.view.query.is_empty();
+        if capture != self.proc_cpu.capture_commands {
+            self.proc_cpu.capture_commands = capture;
+            for row in &mut self.proc_snapshot {
+                if !capture {
+                    row.command = String::new();
+                } else if row.command.is_empty()
+                    && let Some(start) = row.start_ticks
+                    && live_start(row.pid) == Some(start)
+                {
+                    row.command = processes::read_command(std::path::Path::new("/proc"), row.pid);
+                }
+            }
+        }
+        self.proc_rows = self
+            .view
+            .build(&self.proc_snapshot, !self.proc_all, self.proc_sort);
+        let index = match self.view.locate(&self.proc_rows) {
+            Ok(index) => index.unwrap_or(0),
+            Err(message) => {
+                self.proc_detail = None;
+                self.set_notice(message);
+                0
+            }
+        };
+        self.proc_state
+            .select((!self.proc_rows.is_empty()).then_some(index));
         self.sync_proc_detail();
     }
 
-    fn sort_proc_rows(&mut self) {
-        match self.proc_sort {
-            Some(key) => processes::sort_rows(&mut self.proc_rows, key),
-            None => processes::sort_by_pid(&mut self.proc_rows),
+    fn reset_view(&mut self) {
+        self.proc_detail = None;
+        self.view.release();
+        self.rebuild_proc_view();
+    }
+
+    pub fn update_query(&mut self) {
+        self.section = Section::Processes;
+        self.collapse.processes = false;
+        self.reset_view();
+    }
+
+    pub fn toggle_groups(&mut self) {
+        self.view.grouped = !self.view.grouped;
+        self.update_query();
+    }
+
+    pub fn toggle_group(&mut self) -> bool {
+        let Some(index) = self.proc_state.selected() else {
+            return false;
+        };
+        let Some(row) = self.proc_rows.get(index) else {
+            return false;
+        };
+        if !self.view.toggle_group(index, row) {
+            return false;
+        }
+        self.proc_detail = None;
+        self.rebuild_proc_view();
+        true
+    }
+
+    fn follow_selection(&mut self) {
+        if let Some(index) = self.proc_state.selected()
+            && let Some(row) = self.proc_rows.get(index)
+        {
+            self.view.follow(index, row);
         }
     }
 
-    fn clamp_proc_selection(&mut self) {
-        if self.proc_rows.is_empty() {
-            self.proc_state.select(None);
-            return;
+    pub fn toggle_follow(&mut self) {
+        if self.view.following() {
+            self.reset_view();
+        } else {
+            self.follow_selection();
+            if !self.view.following() {
+                self.set_notice("Cannot follow: process identity unavailable".into());
+            }
         }
-        let selected = self
-            .proc_state
-            .selected()
-            .unwrap_or(0)
-            .min(self.proc_rows.len() - 1);
-        self.proc_state.select(Some(selected));
     }
 
     fn persist_proc_prefs(&mut self) {
@@ -401,10 +468,9 @@ impl App {
         });
     }
 
-    fn set_proc_sort(&mut self, key: SortKey) {
+    pub fn set_proc_sort(&mut self, key: SortKey) {
         self.proc_sort = Some(key);
-        self.proc_state.select(Some(0));
-        self.sort_proc_rows();
+        self.rebuild_proc_view();
         self.persist_proc_prefs();
     }
 
@@ -419,6 +485,15 @@ impl App {
         if self.close_proc_detail() {
             return true;
         }
+        if !self.view.query.is_empty() {
+            self.view.query.clear();
+            self.reset_view();
+            return true;
+        }
+        if self.view.following() {
+            self.reset_view();
+            return true;
+        }
         self.cancel_proc_sort()
     }
 
@@ -429,8 +504,7 @@ impl App {
             return false;
         }
         self.proc_sort = None;
-        self.proc_state.select(Some(0));
-        self.sort_proc_rows();
+        self.reset_view();
         self.persist_proc_prefs();
         true
     }
@@ -438,8 +512,7 @@ impl App {
     /// `a`: every process vs. GPU clients only.
     pub fn toggle_proc_filter(&mut self) {
         self.proc_all = !self.proc_all;
-        self.proc_state.select(Some(0));
-        self.rebuild_proc_view();
+        self.reset_view();
         self.persist_proc_prefs();
     }
 
@@ -452,6 +525,7 @@ impl App {
         let current = self.proc_state.selected().unwrap_or(0) as isize;
         self.proc_state
             .select(Some((current + delta).clamp(0, last) as usize));
+        self.follow_selection();
         self.sync_proc_detail();
     }
 
@@ -462,6 +536,7 @@ impl App {
         }
         let index = if last { self.proc_rows.len() - 1 } else { 0 };
         self.proc_state.select(Some(index));
+        self.follow_selection();
         self.sync_proc_detail();
     }
 
@@ -488,6 +563,7 @@ impl App {
         self.proc_state
             .selected()
             .and_then(|index| self.proc_rows.get(index))
+            .filter(|row| row.pid > 0)
     }
 
     /// `d`: show / hide the detail pane for the selected process.
@@ -496,9 +572,12 @@ impl App {
             self.proc_detail = None;
             return;
         }
-        if let Some(row) = self.selected_proc() {
-            self.proc_detail = processes::collect_detail(row.pid);
+        if self.selected_proc().is_none() {
+            self.set_notice("Select an individual process (Enter expands a group)".into());
+            return;
         }
+        self.follow_selection();
+        self.read_selected_detail();
     }
 
     /// Re-read the detail pane for whatever row is selected now.
@@ -506,11 +585,18 @@ impl App {
         if self.proc_detail.is_none() {
             return;
         }
-        let Some(row) = self.selected_proc() else {
-            self.proc_detail = None;
-            return;
-        };
-        self.proc_detail = processes::collect_detail(row.pid);
+        self.read_selected_detail();
+    }
+
+    fn read_selected_detail(&mut self) {
+        self.proc_detail = self.selected_proc().and_then(|row| {
+            let start = row.start_ticks?;
+            let detail = processes::collect_detail(row.pid)?;
+            (live_start(row.pid) == Some(start)).then_some(detail)
+        });
+        if self.proc_detail.is_none() {
+            self.set_notice("Process changed or details unavailable".into());
+        }
     }
 
     /// `x`: open the confirmation dialog for the selected process.
@@ -519,8 +605,16 @@ impl App {
             self.set_notice("no process selected".to_string());
             return;
         };
+        let Some(start_ticks) = row
+            .start_ticks
+            .filter(|start| live_start(row.pid) == Some(*start))
+        else {
+            self.set_notice("Process changed or no longer readable".into());
+            return;
+        };
         let unit = processes::cgroup_info(row.pid);
         let target = KillTarget {
+            start_ticks,
             pid: row.pid,
             name: row.name.clone(),
             total_kb: row.total_kb(),
@@ -539,6 +633,10 @@ impl App {
         let Some(target) = self.kill_prompt.take() else {
             return;
         };
+        if live_start(target.pid) != Some(target.start_ticks) {
+            self.set_notice("Process changed; signal cancelled".into());
+            return;
+        }
         let message = match kill::send_sigterm(target.pid) {
             Ok(()) => format!("SIGTERM sent to {} ({})", target.name, target.pid),
             Err(error) => format!(
@@ -614,6 +712,11 @@ impl App {
             Section::Processes => self.collapse.processes,
         }
     }
+}
+
+fn live_start(pid: i32) -> Option<u64> {
+    processes::parse_cpu_ticks(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+        .map(|ticks| ticks.start_ticks)
 }
 
 fn discover_devices() -> DiscoveredDevices {
@@ -952,6 +1055,188 @@ mod tests {
                 ((4, 40, 1), None),
             ]
         );
+    }
+
+    #[test]
+    fn workflow_keeps_pid_not_rank_and_rejects_pid_reuse() {
+        let mut app = fixture();
+        app.proc_snapshot = vec![row(10, "app", 50), row(11, "worker", 20)];
+        app.rebuild_proc_view();
+        app.proc_scroll(1);
+        app.proc_snapshot[1].mem_kb = 80;
+        app.rebuild_proc_view();
+        assert_eq!(app.selected_proc().unwrap().pid, 11);
+        assert_eq!(app.proc_state.selected(), Some(0));
+        app.proc_snapshot[1].start_ticks = Some(9999);
+        app.rebuild_proc_view();
+        assert!(app.notice().unwrap().contains("11"));
+        assert!(!app.view.following());
+    }
+
+    fn fixture() -> super::App {
+        super::App::new(vec![], None, mpsc::channel().0, Default::default())
+    }
+
+    fn row(pid: i32, name: &str, mem_kb: u64) -> super::ProcRow {
+        super::ProcRow {
+            pid,
+            name: name.into(),
+            mem_kb,
+            start_ticks: Some(pid as u64),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn workflow_stale_snapshot_cannot_open_confirmation() {
+        let mut app = fixture();
+        let mut row = row(super::kill::self_pid(), "old", 100);
+        row.start_ticks = Some(u64::MAX);
+        app.proc_snapshot = vec![row];
+        app.rebuild_proc_view();
+        app.request_kill();
+        assert!(app.kill_prompt.is_none());
+        assert!(app.notice().unwrap().contains("changed"));
+    }
+
+    #[test]
+    fn workflow_group_headers_never_target_a_process() {
+        let mut app = fixture();
+        app.proc_snapshot = vec![
+            row(10, "python", 80),
+            row(11, "python", 60),
+            row(12, "other", 3),
+        ];
+        app.toggle_groups();
+        assert_eq!(app.proc_rows.len(), 2);
+        assert!(app.selected_proc().is_none());
+        app.request_kill();
+        assert!(app.kill_prompt.is_none());
+        app.toggle_proc_detail();
+        assert!(app.proc_detail.is_none());
+        app.toggle_group();
+        assert_eq!(app.proc_rows.len(), 4);
+        app.proc_scroll(1);
+        assert_eq!(app.selected_proc().unwrap().pid, 10);
+        app.toggle_group();
+        assert_eq!(app.proc_rows.len(), 2);
+    }
+
+    #[test]
+    fn workflow_detail_prioritizes_memory_and_command() {
+        let detail = super::ProcDetail {
+            pss_kb: Some(2048),
+            cmd: "python model.py".into(),
+            ..Default::default()
+        };
+        let mut app = fixture();
+        app.proc_rows.push(row(123, "python", 2048));
+        app.proc_detail = Some(detail);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        t.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+        let rows: Vec<_> = t
+            .backend()
+            .buffer()
+            .content
+            .chunks(80)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect();
+        let title = rows
+            .iter()
+            .position(|line| line.contains("detail ·"))
+            .unwrap();
+        assert!(rows[title + 1].contains("PSS 2M"));
+        assert!(rows[title + 2].contains("python model.py"));
+    }
+
+    #[test]
+    fn workflow_render_modes_even_in_compact_windows() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = fixture();
+        app.proc_snapshot = vec![row(123, "python", 100), row(456, "python", 200)];
+        app.toggle_groups();
+        app.paused = true;
+        for (w, h) in [(80, 24), (120, 32), (206, 56)] {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            for mode in ["groups", "search", "help"] {
+                app.help = mode == "help";
+                app.view.editing = mode == "search";
+                term.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+                let text = term
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                let expected = match mode {
+                    "help" => "Keyboard",
+                    "search" => "Search",
+                    _ => "PAUSED",
+                };
+                assert!(text.contains(expected), "missing {expected} at {w}x{h}");
+                if mode == "groups" {
+                    assert!(
+                        text.contains("python") && text.contains("RSS") && text.contains("CPU%")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn workflow_can_search_a_command_on_the_first_paused_frame() {
+        let mut app = fixture();
+        let pid = super::kill::self_pid();
+        let mut current = row(pid, "test", 1);
+        current.start_ticks = super::live_start(pid);
+        app.proc_snapshot = vec![current];
+        app.paused = true;
+        crate::handle_key(
+            &mut app,
+            crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('/')),
+        )
+        .unwrap();
+        assert!(!app.proc_rows[0].command.is_empty());
+        app.view.editing = false;
+        app.update_query();
+        assert!(app.proc_rows[0].command.is_empty());
+    }
+
+    #[test]
+    fn workflow_search_and_shortcuts_are_modal() {
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
+        let mut app = fixture();
+        app.proc_snapshot = vec![row(10, "python", 8), row(11, "Python", 2)];
+        app.proc_snapshot[1].command = "python qX".into();
+        app.rebuild_proc_view();
+        let key = |app: &mut super::App, code| {
+            assert!(!crate::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE)).unwrap())
+        };
+        for code in [Char('/'), Char('q'), Char('x'), Enter] {
+            key(&mut app, code);
+        }
+        assert_eq!(app.proc_rows.len(), 1);
+        assert_eq!(app.proc_rows[0].pid, 11);
+        assert!(app.kill_prompt.is_none());
+        key(&mut app, Esc);
+        assert_eq!(app.proc_rows.len(), 2);
+        for (ch, sort) in [
+            ('m', super::SortKey::Mem),
+            ('c', super::SortKey::Cpu),
+            ('g', super::SortKey::Gtt),
+        ] {
+            key(&mut app, Char(ch));
+            assert_eq!(app.proc_sort, Some(sort));
+        }
+        key(&mut app, Char('?'));
+        key(&mut app, Char('x'));
+        assert!(app.kill_prompt.is_none());
+        key(&mut app, Esc);
+        key(&mut app, Char('p'));
+        assert!(app.paused);
+        key(&mut app, Char('p'));
+        assert!(!app.paused);
     }
 
     #[test]

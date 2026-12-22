@@ -36,22 +36,29 @@ rest of amdtop works.
 | Area | Change |
 |---|---|
 | **Process list** | Lists **every** process, not just GPU clients. Kernel threads and zombies (no address space) are filtered out. `a` toggles back to GPU clients only. |
-| **`TOTAL` column** | `MEM + SWAP + VRAM + GTT` — resident memory, pages compressed into zram, and memory owned by the GPU driver, in one sortable number. |
+| **Combined allocations** | `RSS + SWAP + VRAM + GTT` ranks processes. Shared mappings may overlap; this is not reclaimable RAM. |
 | **`SWAP` column** | `VmSwap` from `/proc/<pid>/status`. Swapped-out pages still occupy physical RAM inside zram, which is why a heavy process can look tiny in a resident-only view. |
-| **Column-cursor sorting** | `←`/`→` walk the sortable columns and sort the focused one biggest-first; the cursor cycles, and from the unsorted view it enters at `TOTAL`. `Esc` clears. The active column is drawn as an inverted header cell with a `▼`. |
+| **Column-cursor sorting** | `←`/`→` walk the sortable columns and sort the focused one biggest-first; the cursor cycles, and from the unsorted view it enters at the combined sum. `Esc` clears. The active column is drawn as an inverted header cell with a `▼`. |
 | **Detail pane** | `d` (or `Esc`) toggles a full-width pane under the table for the selected process: command line (wrapping to a second row), executable, cwd, state/uid/threads/ppid/uptime/fds, `RSS`/`PSS`/`HWM`/`SWAP`/`VmSize`, io counters, and the owning systemd unit or container scope with the command that manages it. GPU numbers are not repeated — the selected row already shows them. |
 | **Graceful stop** | `x` opens a small confirmation dialog and sends **SIGTERM only**. Init (PID 1), amdtop itself and other users' processes are refused up front; the dialog warns when the target belongs to a supervised unit whose restart policy may bring it back. amdtop never calls `systemctl`/`docker`: those force-kill after their own timeout, which would break the "ask, never force" contract. |
-| **Load dashboard** | Expanded CPU and GPU panels share a row from 120 columns on single-GPU hosts. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
+| **Load dashboard** | At 120 columns or more on a single-GPU host, CPU and core history stay together, with memory and GPU alongside. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
 | **Memory pressure** | Available RAM, shared memory, cache, dirty pages, tmpfs usage, swap-in/out rates and 10-second memory pressure. |
-| **CPU attribution** | `MEM` and `CPU%` stay together even at 80 columns. New profiles rank by TOTAL. Existing saved sort and filter choices still apply. |
+| **CPU attribution** | `RSS` and `CPU%` stay together even at 80 columns. New profiles rank by combined allocations. Existing saved sort and filter choices still apply. |
 | **Persistence** | The sort column and the all/GPU filter are stored in `state.json` next to the existing collapse/theme state. |
 
 ## Keys added by this fork
 
 | Key | Action |
 |---|---|
-| `←` / `→` | Move the sort cursor across columns (cycles; enters at `TOTAL`) |
-| `Esc` | Unwind one layer: close the detail pane, then clear the sort, then quit |
+| `/` | Search process names, PIDs and readable commands. Enter applies; Esc clears; Ctrl+U clears the input. |
+| `m` / `c` / `g` | Sort by resident RAM, CPU, or GTT allocation (not GPU activity) |
+| `←` / `→` | Cycle sort keys; from PID order, start at the combined sum |
+| `G` / `Enter` | Toggle grouping by process name; expand a group or collapse it from a child |
+| `f` | Pin the current target or release it to return to live ranking. Moving the cursor also follows the selected target. |
+| `e` | Toggle per-engine counters where space permits |
+| `p` | Pause or resume sampling, keeping navigation available |
+| `?` | Toggle keyboard help |
+| `Esc` | Dismiss the active dialog, search or details; clear filter, follow and sort one layer at a time, then quit |
 | `d` | Show / hide the detail pane for the selected process |
 | `x` | Stop the selected process (confirmation first, `SIGTERM` only) |
 | `a` | Show all processes / GPU clients only |
@@ -121,7 +128,7 @@ stock release later, run `cargo install amdtop --force` (and
 
 ## Reading the dashboard
 
-- Check **TOTAL** to rank combined allocations. Move right to **MEM** for resident
+- Check the combined sum to rank allocations. Move right to **RSS** for resident
   RAM, then **CPU%** for CPU usage (100% is one logical core). Press `d` for
   the selected process's command and proportional memory (PSS) where readable.
 - Host CPU shows busy and idle percentages across all cores. The first sample
@@ -146,9 +153,24 @@ stock release later, run `cargo install amdtop --force` (and
 - The fork tracks upstream `v0.2.6`; `libamdgpu_top` is pinned to `=0.11.5`
   exactly as upstream does, so the fork inherits upstream's telemetry support
   for new kernels and firmware.
-- `TOTAL` adds shared pages once per process, so summing the column over-counts
+- Grouping combines matching names, not necessarily related programs. Groups
+  contain only rows matching the current filters. Expand a group and select a
+  real PID before opening details or requesting a stop. Following checks both
+  PID and process start time on each refresh.
+- The RSS change column compares the current sample to roughly one minute ago.
+  A dash means there is no suitable baseline, not zero growth. A rising RSS
+  alone does not establish a leak.
+- Command matching uses a bounded prefix of readable command lines during
+  search. Pause freezes counters, but opening search or details can still
+  read live process metadata.
+  The query and command lines are not written to preferences.
+- The allocation sum adds shared pages once per process, so summing the column over-counts
   memory that several processes map. Use it to rank processes, not to compute
-  the system total; the CPU section's RAM/SWP bars remain authoritative.
+  the system total; use the host RAM and swap counters instead.
+- Device-wide GPU activity and per-process DRM engine time are independent.
+  KFD/ROCm queues may not expose their compute time through fdinfo. A dash
+  means the engine reading is not available. Holding GTT is not evidence
+  of active compute. Disk rates are host totals over physical whole disks.
 - GPU memory of processes you cannot read is not attributable: root processes
   (including anything running inside a root-owned container) do not expose
   `/proc/<pid>/fdinfo` to a normal user, so their GTT/VRAM shows as `-`. When
@@ -193,7 +215,7 @@ layout.
 - **Adaptive memory-bandwidth telemetry**: shows memory-controller utilization
   where available alongside SoC DRAM read/write throughput on supported APUs
 - **XDNA NPU**: presence detection on `/sys/class/accel`; utilization + per-context table when the `amdxdna` driver exposes DRM fdinfo telemetry
-- **Process table**: per-process resident system memory (`MEM`), VRAM/GTT,
+- **Process table**: per-process resident system memory (`RSS`), VRAM/GTT,
   and engine usage
 - **41 native bundled themes**: available without btop or external data files;
   cycle live with `t`/`T`. Defaults to `tokyo-night`.

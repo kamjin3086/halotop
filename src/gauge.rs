@@ -135,6 +135,7 @@ pub fn bar(input: Bar<'_>, theme: &Theme, style: &BlockStyle) -> Line<'static> {
     } = input;
     let label_part = format!("{label} ");
     let pct_str = match pct {
+        Some(p) if kind == Kind::Cpu && p < 9.95 => format!("{:>3.1}%", p.clamp(0.0, 9.94)),
         Some(p) => format!("{:>3.0}%", p.round().clamp(0.0, 100.0)),
         None => " N/A".to_string(),
     };

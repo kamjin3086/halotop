@@ -11,6 +11,17 @@ use crate::theme::{SectionBox, UtilKind};
 
 use super::{render_bar, section_block};
 
+fn activity_note(busy: Option<u16>, has_time: bool, kfd: bool) -> Option<&'static str> {
+    if busy? == 0 || has_time {
+        return None;
+    }
+    Some(if kfd {
+        "no engine attribution"
+    } else {
+        "no engine time reported"
+    })
+}
+
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let unattributed = app.gpu_unattributed_bytes();
     let title = if unattributed >= (512 << 20) {
@@ -19,6 +30,18 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     } else {
         "GPU".into()
     };
+    let note = app.active_apps().find_map(|a| {
+        let clients = &a.stat.fdinfo.proc_usage;
+        let has_time = clients
+            .iter()
+            .any(|c| c.usage.gfx > 0 || c.usage.compute > 0 || c.usage.dma > 0);
+        activity_note(
+            a.stat.activity.gfx,
+            has_time,
+            clients.iter().any(|c| c.is_kfd_process),
+        )
+    });
+    let title = note.map_or(title.clone(), |note| format!("{title} · {note}"));
     let block = section_block(app, Section::Gpu, &title, SectionBox::Gpu);
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -60,10 +83,21 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
                 format!("GPU{index} {load}  "),
                 Style::default().fg(color),
             ));
-            summary.spans.push(Span::styled(
-                format!("VRAM {vram}  GTT {gtt}  "),
-                Style::default().fg(app.theme.main_fg()),
-            ));
+            // Keep allocation limits and real VRAM headroom; append sensors only
+            // when the narrow right-hand column still has room.
+            let details = [
+                compact_pool("VRAM", vram_used, vram_total, false),
+                compact_pool("GTT", gtt_used, gtt_total, true),
+            ];
+            for detail in details {
+                let width = detail.chars().count();
+                if summary.width() + width + 2 <= inner.width as usize {
+                    summary.spans.push(Span::styled(
+                        format!(" {detail} "),
+                        Style::default().fg(app.theme.main_fg()),
+                    ));
+                }
+            }
             for span in thermal_spans(a, app) {
                 if summary.width() + span.width() > inner.width as usize {
                     break;
@@ -307,6 +341,23 @@ fn pcie_link_text(link: Option<(u8, u8)>) -> Option<String> {
     link.map(|(generation, width)| format!("PCIe{generation}.0×{width}"))
 }
 
+fn compact_pool(label: &str, used: u64, total: u64, limit: bool) -> String {
+    if total == 0 {
+        return format!("{label} -");
+    }
+    let brief = |bytes: u64| fmt_bytes(bytes).replace(".0G", "G");
+    if limit {
+        format!("{label} {}/{} limit", brief(used), brief(total))
+    } else {
+        format!(
+            "{label} {}/{} {} free",
+            brief(used),
+            brief(total),
+            brief(total.saturating_sub(used))
+        )
+    }
+}
+
 fn pool_text(label: &str, used: u64, total: u64) -> String {
     if total == 0 {
         return "-".into();
@@ -346,11 +397,37 @@ mod tests {
     };
 
     #[test]
+    fn attribution_note_is_not_a_claim_about_a_specific_pid() {
+        assert_eq!(super::activity_note(None, false, false), None);
+        assert_eq!(super::activity_note(Some(0), false, true), None);
+        assert_eq!(super::activity_note(Some(100), true, false), None);
+        assert!(
+            super::activity_note(Some(100), false, true)
+                .unwrap()
+                .contains("attribution")
+        );
+        assert!(
+            super::activity_note(Some(87), false, false)
+                .unwrap()
+                .contains("no engine")
+        );
+    }
+
+    #[test]
     fn pool_headroom_distinguishes_missing_and_full() {
         assert_eq!(
             super::pool_text("VRAM", 1 << 30, 4 << 30),
             "1.0G/4.0G  3.0G free"
         );
+        assert_eq!(
+            super::compact_pool("VRAM", 3 << 30, 4 << 30, false),
+            "VRAM 3G/4G 1G free"
+        );
+        assert_eq!(
+            super::compact_pool("GTT", 35 << 30, 124 << 30, true),
+            "GTT 35G/124G limit"
+        );
+        assert_eq!(super::compact_pool("VRAM", 100, 0, false), "VRAM -");
         assert_eq!(super::pool_text("VRAM", 100, 0), "-");
         assert!(super::pool_text("GTT", 9, 8).ends_with("limit"));
     }

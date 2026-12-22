@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -8,7 +8,7 @@ use crate::app::{App, Section};
 use crate::gauge::{self, Kind};
 use crate::theme::{SectionBox, UtilKind};
 
-use super::{render_bar, section_block};
+use super::{mem_block, render_bar, section_block};
 
 use super::processes::fmt_kib;
 
@@ -20,57 +20,139 @@ fn rate(kib: u64) -> String {
     }
 }
 
-fn breakdown(app: &App) -> Vec<Line<'static>> {
-    let m = &app.mem;
-    let activity = &m.activity;
-    let key = Style::default().fg(app.theme.proc_misc());
-    let value = Style::default().fg(app.theme.main_fg());
-    let metrics = |fields: Vec<(&'static str, String)>| {
-        Line::from(
-            fields
-                .into_iter()
-                .flat_map(|(label, text)| {
-                    [
-                        Span::styled(label, key),
-                        Span::styled(format!(" {text}  "), value),
-                    ]
-                })
-                .collect::<Vec<_>>(),
-        )
-    };
-    let mut lines = vec![metrics(vec![
-        ("avail", fmt_kib(m.available())),
-        ("shared", fmt_kib(m.shared_kb)),
-        ("cache", fmt_kib(m.cached_kb)),
-        ("dirty", fmt_kib(m.dirty_kb)),
-    ])];
-    let mounts: Vec<_> = [("/tmp", activity.tmp), ("/dev/shm", activity.shm)]
-        .into_iter()
-        .filter_map(|(path, usage)| {
-            let (used, total) = usage?;
-            Some((
-                path,
-                format!("{}/{}", fmt_kib(Some(used)), fmt_kib(Some(total))),
-            ))
-        })
-        .collect();
-    if !mounts.is_empty() {
-        let mut line = metrics(mounts);
-        line.spans.push(Span::styled("tmpfs", key));
-        lines.push(line);
+/// The MEM panel: RAM available is the headline, then tmpfs and pressure,
+/// then short RAM/swap gauges and the remaining counters. Rows drop from
+/// the end first, so the headline survives down to a single content row.
+pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
+    if area.height < 3 {
+        return;
     }
-    let psi = activity
+    let block = mem_block(app);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let m = &app.mem;
+    let gauge_width = (inner.width as usize).min(26);
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled("avail ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(
+            format!("{} / {}", fmt_kib(m.available()), fmt_gb(m.mem_total_gb())),
+            Style::default()
+                .fg(app.theme.hi_fg())
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    // tmpfs is kept distinct from RAM so the totals are not confused.
+    let mut tmpfs = vec![Span::styled(
+        "tmpfs ",
+        Style::default().fg(app.theme.proc_misc()),
+    )];
+    for (path, usage) in [("/tmp", m.activity.tmp), ("/dev/shm", m.activity.shm)] {
+        let text = usage.map_or_else(
+            || "-".to_owned(),
+            |(used, total)| format!("{}/{}", fmt_kib(Some(used)), fmt_kib(Some(total))),
+        );
+        tmpfs.push(Span::styled(
+            format!("{path} {text}  "),
+            Style::default().fg(app.theme.main_fg()),
+        ));
+    }
+    lines.push(Line::from(tmpfs));
+    // Pressure: PSI10 plus swap capacity and live traffic.
+    let psi = m
+        .activity
         .psi10
         .map_or_else(|| "-".into(), |p| format!("{p:.2}%"));
-    let (incoming, outgoing) = activity
+    let swap = if !m.has_swap_info {
+        "-".into()
+    } else if m.swap_total_kb == 0 {
+        "off".into()
+    } else {
+        format!("{}/{}", fmt_gb(m.swap_used_gb()), fmt_gb(m.swap_total_gb()))
+    };
+    let (incoming, outgoing) = m
+        .activity
         .swap_kbps
         .map_or_else(|| ("-".into(), "-".into()), |(i, o)| (rate(i), rate(o)));
-    lines.push(metrics(vec![
-        ("PSI10", psi),
-        ("swap in", incoming),
-        ("out", outgoing),
+    lines.push(Line::from(vec![
+        Span::styled("PSI10 ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(format!("{psi}  "), Style::default().fg(app.theme.main_fg())),
+        Span::styled("swap ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(
+            format!("{swap}  "),
+            Style::default().fg(app.theme.main_fg()),
+        ),
+        Span::styled("in ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(
+            format!("{incoming}  "),
+            Style::default().fg(app.theme.main_fg()),
+        ),
+        Span::styled("out ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(outgoing, Style::default().fg(app.theme.main_fg())),
     ]));
-    lines
+    // Short RAM and swap gauges; swap stays quiet without traffic or pressure.
+    lines.push(render_bar(
+        app,
+        gauge::Bar::new(
+            "RAM",
+            m.available().map(|_| m.mem_used_pct()),
+            gauge_width,
+            Kind::Mem,
+        ),
+    ));
+    let mut swap_line = render_bar(
+        app,
+        gauge::Bar::new(
+            "SWP",
+            m.has_swap_info.then(|| m.swap_used_pct()),
+            gauge_width,
+            Kind::Mem,
+        ),
+    );
+    if swap_quiet(m.activity.swap_kbps, m.activity.psi10) {
+        for span in &mut swap_line.spans {
+            span.style = span.style.fg(app.theme.inactive_fg());
+        }
+    }
+    lines.push(swap_line);
+    let used = if m.available().is_some() {
+        fmt_gb(m.mem_used_gb())
+    } else {
+        "-".into()
+    };
+    lines.push(metrics_line(
+        app,
+        [
+            ("used", used),
+            ("shared", fmt_kib(m.shared_kb)),
+            ("cache", fmt_kib(m.cached_kb)),
+            ("dirty", fmt_kib(m.dirty_kb)),
+        ],
+    ));
+    lines.truncate(inner.height as usize);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn metrics_line(app: &App, fields: [(&'static str, String); 4]) -> Line<'static> {
+    let key = Style::default().fg(app.theme.proc_misc());
+    let value = Style::default().fg(app.theme.main_fg());
+    Line::from(
+        fields
+            .into_iter()
+            .flat_map(|(label, text)| {
+                [
+                    Span::styled(label, key),
+                    Span::styled(format!(" {text}  "), value),
+                ]
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Swap stays visually quiet while there is no live traffic and no memory
+/// pressure; any of the three wakes it up.
+fn swap_quiet(kbps: Option<(u64, u64)>, psi10: Option<f64>) -> bool {
+    kbps.is_none_or(|(i, o)| i + o == 0) && psi10.is_none_or(|p| p <= 0.0)
 }
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
@@ -119,12 +201,15 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(block, area);
     let m = &app.mem;
     let pct = app.cpu.cpu_percent;
-    let idle = pct.map_or_else(
-        || app.cpu.status().to_owned(),
-        |p| format!("idle {:.0}%", 100.0 - p),
-    );
+    let idle = pct.map_or_else(|| app.cpu.status().to_owned(), idle_text);
     if inner.height <= 1 {
-        let usage = pct.map_or(String::new(), |p| format!("{p:.0}% "));
+        let usage = pct.map_or(String::new(), |p| {
+            if p < 9.95 {
+                format!("{p:.1}% ")
+            } else {
+                format!("{p:.0}% ")
+            }
+        });
         f.render_widget(
             Paragraph::new(format!(
                 "{usage}{idle}  {}  avail {}  SWP {}",
@@ -146,64 +231,13 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
         app,
         gauge::Bar::new("CPU", pct, w, Kind::Cpu).with_value(&idle, 15),
     )];
-    let mut load = Line::from(Span::styled(
+    lines.push(Line::from(Span::styled(
         format!("{}  ", m.load_text()),
         Style::default().fg(app.theme.graph_text()),
-    ));
-    if let Some(graph) = app
-        .hist_cpu
-        .braille_graph(w.saturating_sub(load.width()), 1, app.theme.cpu())
-        .pop()
-    {
-        load.spans.extend(graph.spans);
-    }
-    lines.push(load);
-    let ram = if m.available().is_some() {
-        format!("{} / {}", fmt_gb(m.mem_used_gb()), fmt_gb(m.mem_total_gb()))
-    } else {
-        "-".into()
-    };
-    let swap = if !m.has_swap_info {
-        "-".into()
-    } else if m.swap_total_kb == 0 {
-        "off".into()
-    } else {
-        format!(
-            "{} / {}",
-            fmt_gb(m.swap_used_gb()),
-            fmt_gb(m.swap_total_gb())
-        )
-    };
-    let compact = inner.height < 7;
-    let width = if compact { w.saturating_sub(2) / 2 } else { w };
-    let mut mem_line = render_bar(
-        app,
-        gauge::Bar::new(
-            "RAM",
-            m.available().map(|_| m.mem_used_pct()),
-            width,
-            Kind::Mem,
-        )
-        .with_value(&ram, 15),
-    );
-    let swp_line = render_bar(
-        app,
-        gauge::Bar::new(
-            "SWP",
-            m.has_swap_info.then(|| m.swap_used_pct()),
-            width,
-            Kind::Mem,
-        )
-        .with_value(&swap, 15),
-    );
-    if compact {
-        mem_line.spans.push(Span::raw("  "));
-        mem_line.spans.extend(swp_line.spans);
-        lines.push(mem_line);
-    } else {
-        lines.extend([mem_line, swp_line]);
-    }
-    lines.extend(breakdown(app));
+    )));
+    // Extra box height becomes a taller load history instead of blank rows.
+    let history_rows = inner.height.saturating_sub(2) as usize;
+    lines.extend(app.hist_cpu.braille_graph(w, history_rows, app.theme.cpu()));
     f.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -252,7 +286,7 @@ pub(super) fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
             let label = format!("C{}", core.id);
             let pct_s = core
                 .percent
-                .map_or_else(|| "   -".to_owned(), |pct| format!("{pct:>3.0}%"));
+                .map_or_else(|| "   -".to_owned(), core_pct_text);
             let cell_w = col_areas[c].width as usize;
             // reserved: label field(4) + space + pct(4)
             let graph_w = cell_w.saturating_sub(9).max(1);
@@ -273,6 +307,11 @@ pub(super) fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
                     .theme
                     .util_color(core.percent.unwrap_or_default(), UtilKind::Cpu)),
             ));
+            if core_dimmed(core.percent) {
+                for span in &mut spans {
+                    span.style = span.style.fg(app.theme.inactive_fg());
+                }
+            }
             f.render_widget(Paragraph::new(Line::from(spans)), row_areas[r]);
         }
     }
@@ -280,6 +319,32 @@ pub(super) fn draw_core_grid(f: &mut Frame, area: Rect, app: &App, width: u16) {
 
 fn fmt_gb(gb: f64) -> String {
     format!("{gb:.1}G")
+}
+
+/// Percent text: one decimal below 10%, whole percent above, so low load
+/// keeps its resolution. The field stays four characters — the core cell
+/// reserves label(4) + gutter(1) + pct(4) before the graph.
+fn core_pct_text(pct: f64) -> String {
+    if pct < 9.95 {
+        format!("{pct:>3.1}%")
+    } else {
+        format!("{pct:>3.0}%")
+    }
+}
+
+/// Idle and unavailable cores are deemphasized; only measured load is colored.
+fn core_dimmed(pct: Option<f64>) -> bool {
+    pct.is_none_or(|p| p == 0.0)
+}
+
+/// Idle text: one decimal while either the load or the idle stays low.
+fn idle_text(pct: f64) -> String {
+    let idle = 100.0 - pct;
+    if pct < 9.95 || idle < 10.0 {
+        format!("idle {idle:.1}%")
+    } else {
+        format!("idle {idle:.0}%")
+    }
 }
 
 fn short_model(s: &str) -> String {
@@ -292,7 +357,9 @@ fn short_model(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_gb, grid_dimensions, short_model};
+    use super::{
+        core_dimmed, core_pct_text, fmt_gb, grid_dimensions, idle_text, short_model, swap_quiet,
+    };
 
     #[test]
     fn core_grid_uses_more_columns_when_the_terminal_is_wide() {
@@ -319,5 +386,33 @@ mod tests {
             short_model("AMD Ryzen AI MAX+ 395 w/ Radeon Graphics"),
             "Ryzen AI MAX+ 395"
         );
+    }
+
+    #[test]
+    fn low_load_shows_one_decimal_and_high_load_stays_round() {
+        // Core load: one decimal below 10%, whole percent above.
+        assert_eq!(core_pct_text(0.0), "0.0%");
+        assert_eq!(core_pct_text(9.9), "9.9%");
+        assert_eq!(core_pct_text(42.0), " 42%");
+        assert_eq!(core_pct_text(100.0), "100%");
+        // Idle text: one decimal while either the load or the idle stays low.
+        assert_eq!(idle_text(75.0), "idle 25%");
+        assert_eq!(idle_text(4.2), "idle 95.8%");
+        assert_eq!(idle_text(99.0), "idle 1.0%");
+    }
+
+    #[test]
+    fn idle_cores_are_dimmed_and_busy_cores_are_not() {
+        assert!(core_dimmed(Some(0.0)));
+        assert!(core_dimmed(None));
+        assert!(!core_dimmed(Some(0.1)));
+    }
+
+    #[test]
+    fn swap_is_quiet_only_without_traffic_or_pressure() {
+        assert!(swap_quiet(None, None));
+        assert!(swap_quiet(Some((0, 0)), Some(0.0)));
+        assert!(!swap_quiet(Some((1, 0)), Some(0.0)));
+        assert!(!swap_quiet(Some((0, 0)), Some(0.5)));
     }
 }
