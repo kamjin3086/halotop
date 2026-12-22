@@ -41,7 +41,9 @@ rest of amdtop works.
 | **Column-cursor sorting** | `←`/`→` walk the sortable columns and sort the focused one biggest-first; the cursor cycles, and from the unsorted view it enters at `TOTAL`. `Esc` clears. The active column is drawn as an inverted header cell with a `▼`. |
 | **Detail pane** | `d` (or `Esc`) toggles a full-width pane under the table for the selected process: command line (wrapping to a second row), executable, cwd, state/uid/threads/ppid/uptime/fds, `RSS`/`PSS`/`HWM`/`SWAP`/`VmSize`, io counters, and the owning systemd unit or container scope with the command that manages it. GPU numbers are not repeated — the selected row already shows them. |
 | **Graceful stop** | `x` opens a small confirmation dialog and sends **SIGTERM only**. Init (PID 1), amdtop itself and other users' processes are refused up front; the dialog warns when the target belongs to a supervised unit whose restart policy may bring it back. amdtop never calls `systemctl`/`docker`: those force-kill after their own timeout, which would break the "ask, never force" contract. |
-| **Compact layout** | CPU frequency/temp/power/load moved into the CPU box title, `MEM` and `SWP` share a row, the core grid uses more columns on wide terminals (32 cores: 4 rows instead of 8), an idle NPU collapses to two rows, and each GPU band lost its label row. On a 50-line terminal the process table went from ~12 visible rows to ~24. |
+| **Load dashboard** | Expanded CPU and GPU panels share a row from 120 columns on single-GPU hosts. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
+| **Memory pressure** | Available RAM, shared memory, cache, dirty pages, tmpfs usage, swap-in/out rates and 10-second memory pressure. |
+| **CPU attribution** | `MEM` and `CPU%` stay together even at 80 columns. New profiles rank by TOTAL. Existing saved sort and filter choices still apply. |
 | **Persistence** | The sort column and the all/GPU filter are stored in `state.json` next to the existing collapse/theme state. |
 
 ## Keys added by this fork
@@ -117,6 +119,28 @@ Installing replaces the `amdtop` binary in `~/.cargo/bin`. To go back to the
 stock release later, run `cargo install amdtop --force` (and
 `sudo rm /usr/local/bin/amdtop` to drop the link).
 
+## Reading the dashboard
+
+- Check **TOTAL** to rank combined allocations. Move right to **MEM** for resident
+  RAM, then **CPU%** for CPU usage (100% is one logical core). Press `d` for
+  the selected process's command and proportional memory (PSS) where readable.
+- Host CPU shows busy and idle percentages across all cores. The first sample
+  establishes a baseline; `sampling` or a process `-` is not a measured zero.
+  Load averages cover 1, 5 and 15 minutes. A temporary read error retries on
+  the next tick without restarting.
+- **avail** is Linux `MemAvailable`. `shared`, `cache` and `dirty` are the kernel's
+  `Shmem`, `Cached` and `Dirty` fields. `/tmp` and `/dev/shm` appear only when backed
+  by tmpfs, as file-system usage / limit, not directory sizes or guaranteed
+  resident RAM. These counters overlap and tmpfs pages can be swapped out.
+  Do not add them to RAM usage.
+- **PSI10** is the percentage of the last ten seconds (Linux PSI `some avg10`)
+  with at least one task stalled on memory. **swap in/out** measures paging
+  traffic, so full swap alone does not mean the machine is actively paging.
+- **VRAM free** subtracts kernel-reported usage from the physical heap size.
+  It is not a guarantee that a single buffer of that size can be allocated.
+  **GTT** shows usage / driver limit, not free system RAM. On an APU, check
+  **avail** as well before starting another workload.
+
 ## Notes and limitations
 
 - The fork tracks upstream `v0.2.6`; `libamdgpu_top` is pinned to `=0.11.5`
@@ -124,14 +148,14 @@ stock release later, run `cargo install amdtop --force` (and
   for new kernels and firmware.
 - `TOTAL` adds shared pages once per process, so summing the column over-counts
   memory that several processes map. Use it to rank processes, not to compute
-  the system total; the CPU section's MEM/SWP bars remain authoritative.
+  the system total; the CPU section's RAM/SWP bars remain authoritative.
 - GPU memory of processes you cannot read is not attributable: root processes
   (including anything running inside a root-owned container) do not expose
   `/proc/<pid>/fdinfo` to a normal user, so their GTT/VRAM shows as `-`. When
   the kernel's device counter exceeds the sum of readable processes by more
   than 512 MiB, the GPU box title reports the remainder, e.g.
-  `GPU  74.5G unattributed (root/container processes; run as root)`. Running
-  amdtop as root attributes those processes too.
+  `GPU  74.5G unattributed`. Driver allocations and inaccessible clients can
+  both contribute to this difference.
 - Everything here was validated on a Strix Halo APU (Ryzen AI MAX+ 395, 32
   cores, XDNA NPU) under Fedora; discrete-GPU setups take the same code paths
   but have not been tested.
@@ -162,10 +186,10 @@ layout.
 
 - **Collapsible CPU / GPU / NPU / Processes sections** (state persists across runs)
 - **CPU section, btop-style**: per-core grid with braille history mini-graphs,
-  package temp/power, load average, plus system MEM/SWP
-- **Multi-GPU**: one band per device, labeled by index + PCI bus-id
-- **APU-aware memory**: shows the real GTT (unified system RAM) pool on APUs,
-  VRAM on discrete cards — both labeled `MEM`
+  package temp/power, load average, plus system RAM/SWP
+- **Multi-GPU**: one band or compact summary per device, labeled by index
+- **APU-aware memory**: separate VRAM and GTT counters with GTT history on APUs
+  and VRAM history on discrete cards
 - **Adaptive memory-bandwidth telemetry**: shows memory-controller utilization
   where available alongside SoC DRAM read/write throughput on supported APUs
 - **XDNA NPU**: presence detection on `/sys/class/accel`; utilization + per-context table when the `amdxdna` driver exposes DRM fdinfo telemetry
