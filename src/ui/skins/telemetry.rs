@@ -1,41 +1,58 @@
 //! Telemetry skin: a green multi-history dashboard over the shared histories.
 //!
-//! Wide terminals get a focus strip of the real sections, a one-row summary
-//! band and three equal-width braille panels (CPU load, first active GPU's
-//! memory, GPU activity) above a full-width process table. Narrow terminals
-//! drop the panels and keep the one-row summary. The skin collects nothing:
-//! every reading comes from `App`'s existing samplers and histories.
+//! Wide terminals get a boxed focus tab strip, an overview band of two
+//! rounded cards (CPU cores left, MEM & GPU right), a compact NPU accent
+//! strip and three equal-width braille history panels above the shared
+//! process table. Narrow terminals drop the bands and keep a one-row
+//! summary plus the table. The skin collects nothing: every reading comes
+//! from `App`'s existing samplers and histories, and tabs only name the
+//! sections that actually exist.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::app::{App, GpuDevice, Section, gpu_pool};
+use crate::cpu::Core;
 use crate::history::History;
 use crate::theme::{Gradient, SectionBox, UtilKind};
 
-use crate::ui::{chrome, processes};
+use crate::ui::{chrome, npu, processes};
 
-/// Width at which the three history panels replace the plain summary layout.
-const PANELS_MIN_WIDTH: u16 = 120;
-/// Cap on the history band so the process table keeps its floor.
-const PANELS_MAX_HEIGHT: u16 = 8;
+/// Width at which the overview band and history panels replace the plain
+/// summary layout.
+const WIDE_MIN_WIDTH: u16 = 130;
+/// Target height of the overview card band.
+const OVERVIEW_H: u16 = 8;
+/// Below this the overview band is dropped instead of half-drawn.
+const OVERVIEW_MIN_H: u16 = 6;
+/// Target height of the history panel band.
+const CHARTS_H: u16 = 12;
 /// A panel band needs borders plus at least one graph row to be worth drawing.
-const PANELS_MIN_HEIGHT: u16 = 3;
+const CHARTS_MIN_HEIGHT: u16 = 3;
 /// Process table rows the layout protects whenever the terminal can spare them.
 const TABLE_MIN_ROWS: u16 = 10;
+/// Compact core cell width: `C0 ████ 100%` with a four-segment mini-bar.
+const CORE_CELL_W: usize = 11;
+const CORE_BAR_W: usize = 4;
+/// Width of the RAM/SWAP segmented bars in the memory card.
+const MEM_BAR_W: usize = 8;
 
 pub(in crate::ui) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let plan = plan(area, area.width >= PANELS_MIN_WIDTH);
+    let plan = plan(area, area.width >= WIDE_MIN_WIDTH, app.has_npu);
     chrome::draw_header(f, plan.header, app);
     draw_strip(f, plan.strip, app);
-    draw_summary(f, plan.summary, app);
-    let gpu = active_gpu(app);
-    if plan.panels.height > 0 {
-        draw_panels(f, plan.panels, app, gpu);
+    if plan.overview.height > 0 {
+        draw_overview(f, plan.overview, app);
+        draw_npu_strip(f, plan.npu, app);
+        if plan.panels.height > 0 {
+            draw_charts(f, plan.panels, app, active_gpu(app));
+        }
+    } else {
+        draw_summary(f, plan.summary, app);
     }
     processes::draw(f, plan.processes, app);
     chrome::draw_footer(f, plan.footer, app);
@@ -45,20 +62,23 @@ struct Plan {
     header: Rect,
     strip: Rect,
     summary: Rect,
+    overview: Rect,
+    npu: Rect,
     panels: Rect,
     processes: Rect,
     footer: Rect,
 }
 
-/// Row budget: one chrome row each plus strip and summary, then the panel
-/// band from whatever spares at least `PANELS_MIN_HEIGHT` rows beyond the
-/// table floor, capped at `PANELS_MAX_HEIGHT`. The table keeps
+/// Row budget: one chrome row each plus strip, then on wide terminals the
+/// overview band (target `OVERVIEW_H`, dropped below `OVERVIEW_MIN_H`), the
+/// NPU accent row and the panel band from what spares at least
+/// `CHARTS_MIN_HEIGHT` rows beyond the table floor, capped at `CHARTS_H`.
+/// Narrow terminals keep only the one-row summary. The table keeps
 /// `TABLE_MIN_ROWS` whenever the terminal can spare them.
-fn plan(area: Rect, panels: bool) -> Plan {
+fn plan(area: Rect, wide: bool, has_npu: bool) -> Plan {
     let mut rest = area;
     let header = take_rows(&mut rest, 1);
     let strip = take_rows(&mut rest, 1);
-    let summary = take_rows(&mut rest, 1);
     let footer = Rect::new(
         area.x,
         area.y + area.height.saturating_sub(1),
@@ -66,17 +86,48 @@ fn plan(area: Rect, panels: bool) -> Plan {
         area.height.min(1),
     );
     rest.height = rest.height.saturating_sub(1);
-    let spare = rest.height.saturating_sub(TABLE_MIN_ROWS);
-    let panel_height = if panels && spare >= PANELS_MIN_HEIGHT {
-        spare.min(PANELS_MAX_HEIGHT)
+    if !wide {
+        let summary = take_rows(&mut rest, 1);
+        return Plan {
+            header,
+            strip,
+            summary,
+            overview: Rect::default(),
+            npu: Rect::default(),
+            panels: Rect::default(),
+            processes: rest,
+            footer,
+        };
+    }
+    let mut spare = rest.height.saturating_sub(TABLE_MIN_ROWS);
+    let npu_h = if has_npu && spare > OVERVIEW_MIN_H {
+        1
     } else {
         0
     };
-    let panels = take_rows(&mut rest, panel_height);
+    spare = spare.saturating_sub(npu_h);
+    let overview_h = if spare >= OVERVIEW_H + CHARTS_MIN_HEIGHT {
+        OVERVIEW_H
+    } else if spare >= OVERVIEW_MIN_H {
+        spare
+    } else {
+        0
+    };
+    let overview = take_rows(&mut rest, overview_h);
+    let npu = take_rows(&mut rest, npu_h);
+    let panels_spare = rest.height.saturating_sub(TABLE_MIN_ROWS);
+    let panels_h = if panels_spare >= CHARTS_MIN_HEIGHT {
+        panels_spare.min(CHARTS_H)
+    } else {
+        0
+    };
+    let panels = take_rows(&mut rest, panels_h);
     Plan {
         header,
         strip,
-        summary,
+        summary: Rect::default(),
+        overview,
+        npu,
         panels,
         processes: rest,
         footer,
@@ -91,7 +142,7 @@ fn take_rows(rest: &mut Rect, wanted: u16) -> Rect {
     rows
 }
 
-/// First awake device with live telemetry; the summary band and the GPU
+/// First awake device with live telemetry; the overview card and the GPU
 /// panels both read from it.
 fn active_gpu(app: &App) -> Option<&GpuDevice> {
     app.gpus
@@ -105,10 +156,12 @@ fn strip_sections(has_npu: bool) -> Vec<(&'static str, Section)> {
     if has_npu {
         sections.push(("NPU", Section::Npu));
     }
-    sections.push(("PROCS", Section::Processes));
+    sections.push(("PROCESSES", Section::Processes));
     sections
 }
 
+/// Boxed focus tab strip: `[ CPU ] [ GPU ] ...` with the active section
+/// highlighted.
 fn draw_strip(f: &mut Frame, area: Rect, app: &App) {
     if area.height == 0 {
         return;
@@ -120,11 +173,339 @@ fn draw_strip(f: &mut Frame, area: Rect, app: &App) {
     let mut spans = Vec::new();
     for (index, (label, section)) in strip_sections(app.has_npu).into_iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(" │ ", dim));
+            spans.push(Span::raw("  "));
         }
         spans.push(Span::styled(
-            format!(" {label} "),
+            format!(" [ {label} ] "),
             if app.section == section { focused } else { dim },
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Overview band: rounded CPU card left, rounded MEM & GPU card right.
+fn draw_overview(f: &mut Frame, area: Rect, app: &App) {
+    if area.height == 0 {
+        return;
+    }
+    let halves = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
+        .split(area);
+    draw_cpu_card(f, halves[0], app);
+    draw_mem_gpu_card(f, halves[1], app);
+}
+
+fn draw_cpu_card(f: &mut Frame, area: Rect, app: &App) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(border::ROUNDED)
+        .border_style(Style::default().fg(app.theme.box_color(SectionBox::Cpu)))
+        .title(Span::styled(
+            format!(" CPU · {} ", short_cpu_model(&app.cpu_model)),
+            Style::default()
+                .fg(app.theme.title())
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let mut load = Line::from(Span::styled(
+        format!(" {}   ", app.mem.load_text()),
+        Style::default().fg(app.theme.graph_text()),
+    ));
+    if let Some(pct) = app.cpu.cpu_percent {
+        load.spans.push(Span::styled(
+            pct_text(Some(pct)),
+            Style::default().fg(app.theme.util_color(pct, UtilKind::Cpu)),
+        ));
+    }
+    let mut lines = vec![load];
+    let cores = core_grid_lines(app, &app.cpu.cores, inner.width as usize);
+    if inner.height as usize > 1 + cores.len() {
+        lines.push(Line::default());
+    }
+    lines.extend(cores);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn short_cpu_model(model: &str) -> String {
+    model
+        .split(" w/")
+        .next()
+        .unwrap_or(model)
+        .replace("AMD ", "")
+        .replace("Processor", "")
+        .trim()
+        .to_string()
+}
+
+/// Compact core grid: `ceil(n/4)` columns capped at eight and shrunk to
+/// fit the width; each cell is `C<id> ` plus a segment mini-bar and pct.
+fn core_grid_lines(app: &App, cores: &[Core], width: usize) -> Vec<Line<'static>> {
+    let cols = core_cols(cores.len(), width);
+    if cols == 0 {
+        return Vec::new();
+    }
+    let empty = app.theme.inactive_fg();
+    (0..cores.len())
+        .step_by(cols)
+        .map(|start| {
+            let mut spans = Vec::new();
+            for (offset, core) in cores[start..(start + cols).min(cores.len())]
+                .iter()
+                .enumerate()
+            {
+                if offset > 0 {
+                    spans.push(Span::raw(" "));
+                }
+                spans.push(Span::raw(format!("{:<3}", format!("C{}", core.id))));
+                let full = core
+                    .percent
+                    .map_or(empty, |pct| app.theme.util_color(pct, UtilKind::Cpu));
+                spans.extend(bar_spans(core.percent, CORE_BAR_W, full, empty));
+                spans.push(Span::styled(
+                    format!("{:>4}", pct_text(core.percent)),
+                    Style::default().fg(app.theme.main_fg()),
+                ));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// Column count: eight for a 32-core host (`ceil/4`), then smaller steps
+/// shrunk until the cells fit; zero when even one cell does not.
+fn core_cols(core_count: usize, width: usize) -> usize {
+    if core_count == 0 || width < CORE_CELL_W {
+        return 0;
+    }
+    let desired = core_count.div_ceil(4);
+    const CANDIDATES: [usize; 7] = [8, 6, 5, 4, 3, 2, 1];
+    CANDIDATES
+        .into_iter()
+        .filter(|cols| *cols <= desired)
+        .find(|cols| *cols * CORE_CELL_W + (cols - 1) <= width)
+        .unwrap_or(1)
+}
+
+/// Segmented mini-bar: filled blocks tinted by the reading, empty blocks dim.
+fn bar_spans(pct: Option<f64>, width: usize, full: Color, empty: Color) -> Vec<Span<'static>> {
+    let filled = pct
+        .map(|p| (p / 100.0 * width as f64).round() as usize)
+        .unwrap_or(0)
+        .clamp(0, width);
+    let mut spans = Vec::new();
+    if filled > 0 {
+        spans.push(Span::styled("█".repeat(filled), Style::default().fg(full)));
+    }
+    if filled < width {
+        spans.push(Span::styled(
+            "░".repeat(width - filled),
+            Style::default().fg(empty),
+        ));
+    }
+    spans
+}
+
+/// Combined memory/GPU card: RAM and SWAP bars, then the first awake GPU's
+/// name, one metrics line and a compact memory history when there is room.
+fn draw_mem_gpu_card(f: &mut Frame, area: Rect, app: &App) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(border::ROUNDED)
+        .border_style(Style::default().fg(app.theme.box_color(SectionBox::Gpu)))
+        .title(Span::styled(
+            " MEM & GPU ",
+            Style::default()
+                .fg(app.theme.title())
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let main = Style::default().fg(app.theme.main_fg());
+    let label = Style::default().fg(app.theme.graph_text());
+    let mut lines = Vec::new();
+
+    let mut ram = Line::from(Span::styled(" RAM ", label));
+    ram.spans.extend(bar_spans(
+        Some(app.mem.mem_used_pct()),
+        MEM_BAR_W,
+        app.theme.util_color(app.mem.mem_used_pct(), UtilKind::Mem),
+        app.theme.inactive_fg(),
+    ));
+    ram.spans.push(Span::styled(
+        format!(
+            " {:.0}%  {:.1}G / {:.1}G, avail {} ",
+            app.mem.mem_used_pct(),
+            app.mem.mem_used_gb(),
+            app.mem.mem_total_gb(),
+            app.mem
+                .available()
+                .map(|kib| processes::fmt_kib(Some(kib)))
+                .unwrap_or_else(|| "-".into()),
+        ),
+        main,
+    ));
+    lines.push(ram);
+
+    if app.mem.has_swap_info && app.mem.swap_total_gb() > 0.0 {
+        let mut swap = Line::from(Span::styled(" SWAP ", label));
+        swap.spans.extend(bar_spans(
+            Some(app.mem.swap_used_pct()),
+            MEM_BAR_W,
+            app.theme.util_color(app.mem.swap_used_pct(), UtilKind::Mem),
+            app.theme.inactive_fg(),
+        ));
+        swap.spans.push(Span::styled(
+            format!(
+                " {:.1}G / {:.1}G ",
+                app.mem.swap_used_gb(),
+                app.mem.swap_total_gb()
+            ),
+            main,
+        ));
+        lines.push(swap);
+    }
+
+    let gpu = active_gpu(app);
+    match gpu {
+        Some(device) => {
+            if inner.height > 5 {
+                lines.push(Line::default());
+            }
+            lines.push(Line::from(Span::styled(
+                format!(" GPU · {} ", device.device_path.device_name),
+                Style::default()
+                    .fg(app.theme.title())
+                    .add_modifier(Modifier::BOLD),
+            )));
+            if let Some(a) = device.app.as_ref() {
+                lines.push(gpu_metrics_line(app, a));
+            }
+        }
+        None => lines.push(Line::from(Span::styled(
+            " GPU · none ",
+            Style::default().fg(app.theme.inactive_fg()),
+        ))),
+    }
+
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// One GPU metrics line: utilization, edge temperature, power with cap,
+/// VRAM headroom and the GTT allocation limit, joined only from real
+/// readings.
+fn gpu_metrics_line(app: &App, a: &libamdgpu_top::app::AppAmdgpuTop) -> Line<'static> {
+    let mut line = Line::from(Span::raw(" "));
+    let mut first = true;
+    let mut push = |span: Span<'static>| {
+        if !first {
+            line.spans.push(Span::raw(" | "));
+        }
+        first = false;
+        line.spans.push(span);
+    };
+    if let Some(gfx) = a.stat.activity.gfx {
+        push(Span::styled(
+            format!("GPU {}%", gfx),
+            Style::default().fg(app.theme.util_color(f64::from(gfx), UtilKind::Gpu)),
+        ));
+    }
+    if let Some(temperature) = a
+        .stat
+        .sensors
+        .as_ref()
+        .and_then(|s| s.edge_temp.as_ref())
+        .map(|t| t.current)
+    {
+        push(Span::styled(
+            format!("temp {temperature}°C"),
+            Style::default().fg(app.theme.temp().sample(0.5)),
+        ));
+    }
+    if let Some(sensors) = a.stat.sensors.as_ref() {
+        if let Some(watts) = sensors.any_hwmon_power().map(|power| power.value) {
+            let cap = sensors
+                .power_cap
+                .as_ref()
+                .and_then(|cap| [cap.current, cap.default].into_iter().find(|w| *w > 0));
+            push(Span::styled(
+                match cap {
+                    Some(cap) => format!("power {watts}/{cap}W"),
+                    None => format!("power {watts}W"),
+                },
+                Style::default().fg(app.theme.power()),
+            ));
+        }
+        let pools = &a.stat.vram_usage.0;
+        let (vram_used, vram_total) = gpu_pool(&pools.vram);
+        push(Span::styled(
+            format!(
+                "VRAM free {}",
+                fmt_bytes(vram_total.saturating_sub(vram_used))
+            ),
+            Style::default().fg(app.theme.main_fg()),
+        ));
+        let (_, gtt_total) = gpu_pool(&pools.gtt);
+        push(Span::styled(
+            format!("GTT limit {}", fmt_bytes(gtt_total)),
+            Style::default().fg(app.theme.main_fg()),
+        ));
+    }
+    line
+}
+
+/// One-row NPU accent strip: name, load, client count and client RAM.
+fn draw_npu_strip(f: &mut Frame, area: Rect, app: &App) {
+    if area.height == 0 {
+        return;
+    }
+    let name = app
+        .npu_info
+        .as_ref()
+        .map_or("NPU", |info| info.name.trim_start_matches("NPU ").trim());
+    let mut spans = vec![Span::styled(
+        "▍ ",
+        Style::default()
+            .fg(app
+                .theme
+                .util_color(app.hist_npu.latest() as f64, UtilKind::Npu))
+            .add_modifier(Modifier::BOLD),
+    )];
+    if app
+        .npu_info
+        .as_ref()
+        .is_some_and(|info| info.fdinfo_supported)
+    {
+        let pct = app.hist_npu.latest();
+        let clients = npu::npu_ctx_count(app);
+        let ram_kib = app
+            .active_apps()
+            .flat_map(|a| &a.stat.xdna_fdinfo.proc_usage)
+            .map(|p| p.usage.total_memory)
+            .sum::<u64>();
+        spans.push(Span::styled(
+            "NPU",
+            Style::default()
+                .fg(app.theme.hi_fg())
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw(format!(" · {name} · ")));
+        spans.push(Span::styled(
+            format!("{pct}%"),
+            Style::default().fg(app.theme.util_color(pct as f64, UtilKind::Npu)),
+        ));
+        spans.push(Span::styled(
+            format!(
+                " · clients {clients} · RAM {}",
+                processes::fmt_kib(Some(ram_kib))
+            ),
+            Style::default().fg(app.theme.graph_text()),
+        ));
+    } else {
+        spans.push(Span::styled(
+            format!("NPU · {name} · telemetry unavailable"),
+            Style::default().fg(app.theme.inactive_fg()),
         ));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -270,72 +651,120 @@ fn draw_summary(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn draw_panels(f: &mut Frame, area: Rect, app: &App, gpu: Option<&GpuDevice>) {
-    struct Panel<'a> {
-        label: &'a str,
-        current: String,
-        history: &'a History,
-        gradient: &'a Gradient,
-        box_kind: SectionBox,
-    }
-    let mut panels = vec![Panel {
-        label: "CPU",
+/// One bordered history panel: title, current reading top-left, braille
+/// graph, and `0s` / `60s` window labels on the bottom row.
+struct Chart<'a> {
+    label: &'a str,
+    current: String,
+    history: &'a History,
+    gradient: &'a Gradient,
+    kind: SectionBox,
+}
+
+/// Equal-width history panels over the existing histories: CPU load, then
+/// GPU memory and GPU activity when a device is awake, else the NPU load.
+fn draw_charts(f: &mut Frame, area: Rect, app: &App, gpu: Option<&GpuDevice>) {
+    let mut charts = vec![Chart {
+        label: "CPU Load History",
         current: pct_text(app.cpu.cpu_percent),
         history: &app.hist_cpu,
         gradient: app.theme.cpu(),
-        box_kind: SectionBox::Cpu,
+        kind: SectionBox::Cpu,
     }];
     if let Some(device) = gpu {
-        panels.push(Panel {
-            label: "GPU MEM",
-            current: format!("{}%", device.hist_mem.latest()),
+        charts.push(Chart {
+            label: "GPU Memory History",
+            current: pct_text(Some(device.hist_mem.latest() as f64)),
             history: &device.hist_mem,
             gradient: app.theme.used(),
-            box_kind: SectionBox::Gpu,
+            kind: SectionBox::Gpu,
         });
-        let gfx = device.app.as_ref().and_then(|a| a.stat.activity.gfx);
-        panels.push(Panel {
-            label: "GPU",
-            current: pct_text(gfx.map(f64::from)),
+        charts.push(Chart {
+            label: "GPU Activity",
+            current: pct_text(
+                device
+                    .app
+                    .as_ref()
+                    .and_then(|a| a.stat.activity.gfx)
+                    .map(f64::from),
+            ),
             history: &device.hist_gpu,
             gradient: app.theme.gpu(),
-            box_kind: SectionBox::Gpu,
+            kind: SectionBox::Gpu,
+        });
+    } else if app.has_npu
+        && app
+            .npu_info
+            .as_ref()
+            .is_some_and(|info| info.fdinfo_supported)
+    {
+        charts.push(Chart {
+            label: "NPU Load History",
+            current: format!("{}%", app.hist_npu.latest()),
+            history: &app.hist_npu,
+            gradient: app.theme.npu(),
+            kind: SectionBox::Npu,
         });
     }
-    let constraints = vec![Constraint::Ratio(1, panels.len() as u32); panels.len()];
     let areas = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints(constraints)
+        .constraints(vec![
+            Constraint::Ratio(1, charts.len() as u32);
+            charts.len()
+        ])
         .split(area);
-    for (panel, panel_area) in panels.into_iter().zip(areas.iter()) {
-        let panel_area = *panel_area;
-        let border_style = Style::default().fg(app.theme.box_color(panel.box_kind));
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_set(border::ROUNDED)
-            .border_style(border_style)
-            .title(Span::styled(
-                chart_title(panel.label, &panel.current),
-                Style::default()
-                    .fg(app.theme.title())
-                    .add_modifier(Modifier::BOLD),
-            ));
-        let inner = block.inner(panel_area);
-        f.render_widget(block, panel_area);
-        f.render_widget(
-            Paragraph::new(panel.history.braille_graph(
-                inner.width as usize,
-                inner.height as usize,
-                panel.gradient,
-            )),
-            inner,
-        );
+    for (chart, chart_area) in charts.into_iter().zip(areas.iter()) {
+        draw_chart(f, *chart_area, app, &chart);
     }
 }
 
-/// Panel title text: label plus the current reading.
-fn chart_title(label: &str, current: &str) -> String {
-    format!(" {label}  {current} ")
+fn draw_chart(f: &mut Frame, area: Rect, app: &App, chart: &Chart) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(border::ROUNDED)
+        .border_style(Style::default().fg(app.theme.box_color(chart.kind)))
+        .title(Span::styled(
+            format!(" {} ", chart.label),
+            Style::default()
+                .fg(app.theme.title())
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height == 0 {
+        return;
+    }
+    let text = Style::default().fg(app.theme.graph_text());
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            chart.current.clone(),
+            Style::default().fg(app.theme.main_fg()),
+        ))),
+        Rect::new(inner.x, inner.y, inner.width, 1),
+    );
+    // Graph stays between three and four rows when the band allows it.
+    let graph_h = inner.height.saturating_sub(2);
+    if graph_h > 0 {
+        f.render_widget(
+            Paragraph::new(chart.history.braille_graph(
+                inner.width as usize,
+                graph_h as usize,
+                chart.gradient,
+            )),
+            Rect::new(inner.x, inner.y + 1, inner.width, graph_h),
+        );
+    }
+    if inner.height >= 3 {
+        let bottom = inner.bottom() - 1;
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled("0s", text))),
+            Rect::new(inner.x, bottom, 2, 1),
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled("60s", text))),
+            Rect::new(inner.right().saturating_sub(3), bottom, 3, 1),
+        );
+    }
 }
 
 /// One decimal below 10%, whole percent above; "-" without a reading.
@@ -350,7 +779,7 @@ fn pct_text(pct: Option<f64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        GpuReading, PANELS_MAX_HEIGHT, TABLE_MIN_ROWS, chart_title, pct_text, plan, pool_text,
+        CHARTS_H, GpuReading, OVERVIEW_H, TABLE_MIN_ROWS, core_cols, pct_text, plan, pool_text,
         strip_sections, summary_parts,
     };
     use crate::app::Section;
@@ -371,11 +800,6 @@ mod tests {
         app.cpu.tick();
         for (index, core) in app.cpu.cores.iter_mut().enumerate() {
             core.percent = Some(if index == 0 { 0.0 } else { 42.0 });
-        }
-        for id in app.cpu.cores.iter().map(|core| core.id).collect::<Vec<_>>() {
-            app.hist_cores
-                .entry(id)
-                .or_insert_with(|| crate::history::History::new(4));
         }
         app.mem.mem_total_kb = 32 << 20;
         app.mem.mem_avail_kb = 20 << 20;
@@ -417,46 +841,61 @@ mod tests {
 
     #[test]
     fn plan_caps_the_panel_band_and_protects_the_table_floor() {
-        let wide = plan(Rect::new(0, 0, 206, 56), true);
+        let wide = plan(Rect::new(0, 0, 206, 56), true, false);
         assert_eq!(wide.header.height, 1);
         assert_eq!(wide.strip.height, 1);
-        assert_eq!(wide.summary.height, 1);
-        assert_eq!(wide.panels.height, PANELS_MAX_HEIGHT);
+        assert_eq!(wide.overview.height, OVERVIEW_H);
+        assert_eq!(wide.panels.height, CHARTS_H);
         assert!(wide.processes.height >= TABLE_MIN_ROWS);
+        // The table starts below the overview, NPU slot and chart band
+        // instead of the old summary-height start.
+        assert!(wide.processes.y >= 20, "{}", wide.processes.y);
+        assert_eq!(wide.processes.y, wide.panels.bottom());
         assert_eq!(wide.processes.bottom(), 55);
         assert_eq!(wide.footer.y, 55);
-        assert_eq!(wide.panels.y, wide.summary.bottom());
-        assert_eq!(wide.processes.y, wide.panels.bottom());
 
-        let mid = plan(Rect::new(0, 0, 120, 32), true);
-        assert_eq!(mid.panels.height, PANELS_MAX_HEIGHT);
+        let with_npu = plan(Rect::new(0, 0, 206, 56), true, true);
+        assert_eq!(with_npu.npu.height, 1);
+        assert_eq!(with_npu.overview.height, OVERVIEW_H);
+        assert_eq!(with_npu.panels.height, CHARTS_H);
+        assert!(with_npu.processes.height >= TABLE_MIN_ROWS);
+
+        let mid = plan(Rect::new(0, 0, 120, 32), true, false);
+        assert_eq!(mid.panels.height, 11);
         assert!(mid.processes.height >= TABLE_MIN_ROWS);
         assert_eq!(mid.processes.bottom(), 31);
 
-        // Narrow terminals never draw the panel band.
-        let narrow = plan(Rect::new(0, 0, 80, 24), false);
+        // Narrow terminals never draw the overview or panel bands.
+        let narrow = plan(Rect::new(0, 0, 80, 24), false, false);
+        assert_eq!(narrow.overview.height, 0);
         assert_eq!(narrow.panels.height, 0);
-        assert!(narrow.processes.height >= TABLE_MIN_ROWS);
+        assert_eq!(narrow.summary.height, 1);
+        assert!(narrow.processes.height >= 8);
         assert_eq!(narrow.processes.bottom(), 23);
     }
 
     #[test]
     fn plan_degrades_without_panels_when_the_table_floor_would_break() {
-        // Only the table floor is spare: a 3-row panel band still fits.
-        let low = plan(Rect::new(0, 0, 120, 17), true);
-        assert_eq!(low.panels.height, 3);
+        // Only the chart minimum is spare: the overview drops entirely.
+        let low = plan(Rect::new(0, 0, 120, 17), true, false);
+        assert_eq!(low.overview.height, 0);
+        assert_eq!(low.panels.height, 4);
         assert_eq!(low.processes.height, TABLE_MIN_ROWS);
         // Below that the panels yield entirely.
-        let tiny = plan(Rect::new(0, 0, 40, 10), true);
+        let tiny = plan(Rect::new(0, 0, 40, 10), true, false);
         assert_eq!(tiny.panels.height, 0);
         assert!(tiny.processes.height >= 4);
         assert_eq!(tiny.footer.y, 9);
     }
 
     #[test]
-    fn chart_titles_carry_the_label_and_current_value() {
-        assert_eq!(chart_title("CPU", "42%"), " CPU  42% ");
-        assert_eq!(chart_title("GPU MEM", "-"), " GPU MEM  - ");
+    fn core_grid_columns_prefer_eight_then_shrink_to_fit() {
+        assert_eq!(core_cols(32, 101), 8);
+        assert_eq!(core_cols(32, 78), 6);
+        assert_eq!(core_cols(32, 63), 5);
+        assert_eq!(core_cols(32, 50), 4);
+        assert_eq!(core_cols(16, 101), 4);
+        assert_eq!(core_cols(32, 10), 0);
     }
 
     #[test]
@@ -517,16 +956,16 @@ mod tests {
             .into_iter()
             .map(|(label, _)| label)
             .collect();
-        assert_eq!(labels, ["CPU", "GPU", "PROCS"]);
+        assert_eq!(labels, ["CPU", "GPU", "PROCESSES"]);
         let labels: Vec<_> = strip_sections(true)
             .into_iter()
             .map(|(label, _)| label)
             .collect();
-        assert_eq!(labels, ["CPU", "GPU", "NPU", "PROCS"]);
+        assert_eq!(labels, ["CPU", "GPU", "NPU", "PROCESSES"]);
     }
 
     #[test]
-    fn wide_render_chrome_strip_summary_panels_and_table() {
+    fn wide_render_chrome_strip_overview_charts_and_table() {
         let mut app = fixture();
         app.section = Section::Cpu;
         let terminal = render(&mut app, 206, 56);
@@ -534,7 +973,9 @@ mod tests {
         assert!(row_text(buf, 206, 0).contains("amdtop"));
         let strip = row_text(buf, 206, 1);
         assert!(
-            strip.contains("CPU") && strip.contains("GPU") && strip.contains("PROCS"),
+            strip.contains("[ CPU ]")
+                && strip.contains("[ GPU ]")
+                && strip.contains("[ PROCESSES ]"),
             "{strip}"
         );
         assert!(
@@ -544,17 +985,26 @@ mod tests {
         // The focused section tab is highlighted with the theme's hi_fg.
         let cpu_x = strip.find("CPU").unwrap() as u16;
         assert_eq!(buf.cell((cpu_x, 1)).unwrap().fg, app.theme.hi_fg());
-        let summary = row_text(buf, 206, 2);
+        // Overview band: CPU card title and compact core grid.
+        let overview = (2..10).map(|y| row_text(buf, 206, y)).collect::<String>();
+        assert!(overview.contains("Test CPU"), "{overview}");
+        assert!(overview.contains("C0"), "{overview}");
+        assert!(overview.contains("42%"), "{overview}");
+        assert!(overview.contains("MEM & GPU"), "{overview}");
+        // Chart band: titled CPU panel plus braille history rows.
+        let band = (10..22).map(|y| row_text(buf, 206, y)).collect::<Vec<_>>();
         assert!(
-            summary.contains("MEM") && summary.contains("avail"),
-            "{summary}"
+            band.iter().any(|row| row.contains("CPU Load History")),
+            "{band:?}"
         );
-        // Panel band: titled CPU panel plus braille history rows.
-        let band = (3..11).map(|y| row_text(buf, 206, y)).collect::<Vec<_>>();
-        assert!(band.iter().any(|row| row.contains("CPU")), "{band:?}");
         assert!(band.iter().skip(1).any(|row| has_braille(row)), "{band:?}");
+        assert!(
+            band.iter()
+                .any(|row| row.contains("0s") && row.contains("60s")),
+            "{band:?}"
+        );
         // Shared process table below the band, chrome footer at the bottom.
-        let table = row_text(buf, 206, 12);
+        let table = format!("{}{}", row_text(buf, 206, 22), row_text(buf, 206, 23));
         assert!(
             table.contains("no processes") || table.contains("RSS"),
             "{table}"
@@ -580,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn npu_appears_in_the_strip_and_summary_only_when_present() {
+    fn npu_appears_in_the_strip_and_accent_row_only_when_present() {
         let mut app = fixture();
         app.has_npu = true;
         app.npu_info = Some(crate::app::NpuInfo {
@@ -593,7 +1043,9 @@ mod tests {
         let terminal = render(&mut app, 206, 56);
         let buf = terminal.backend().buffer();
         assert!(row_text(buf, 206, 1).contains("NPU"));
-        assert!(row_text(buf, 206, 2).contains("NPU 12%"));
+        let strip_row = row_text(buf, 206, 10);
+        assert!(strip_row.contains("NPU · Test"), "{strip_row}");
+        assert!(strip_row.contains("12%"), "{strip_row}");
     }
 
     #[test]
