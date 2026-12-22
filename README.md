@@ -128,8 +128,6 @@ stock release later, run `cargo install amdtop --force` (and
 
 ## Reading the dashboard
 
-- The command column shows readable command arguments when the table is wide
-  enough. Commands are sampled in memory and are never persisted.
 - Check the combined sum to rank allocations. Move right to **RSS** for resident
   RAM, then **CPU%** for CPU usage (100% is one logical core). Press `d` for
   the selected process's command and proportional memory (PSS) where readable.
@@ -162,9 +160,9 @@ stock release later, run `cargo install amdtop --force` (and
 - The RSS change column compares the current sample to roughly one minute ago.
   A dash means there is no suitable baseline, not zero growth. A rising RSS
   alone does not establish a leak.
-- Command matching uses the same bounded prefix shown in the command column.
-  Pause freezes counters, but opening search or details can still read live
-  process metadata.
+- Command matching reads a bounded command-line prefix only while search is
+  active. Commands are not written to preferences. Pause freezes counters,
+  but opening search or details can still read live process metadata.
   The query and command lines are not written to preferences.
 - The allocation sum adds shared pages once per process, so summing the column over-counts
   memory that several processes map. Use it to rank processes, not to compute

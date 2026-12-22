@@ -78,7 +78,7 @@ const CPU_ROWS: u16 = 5;
 /// CPU box at its smallest: title plus one summary line.
 const CPU_FOLDED_ROWS: u16 = 3;
 /// MEM box: two border rows plus avail, tmpfs, pressure, RAM, SWP, metrics.
-const MEM_ROWS: u16 = 8;
+const MEM_ROWS: u16 = 7;
 /// One GPU: two border rows plus seven detail rows; the compact form keeps
 /// a single summary row per device.
 const GPU_EXPANDED_ROWS: u16 = 9;
@@ -380,7 +380,7 @@ mod tests {
             assert_eq!(p.cpu.x, 0, "{w}");
             assert_eq!(p.mem.x, w / 2, "{w}");
             assert_eq!(p.cpu.y, p.mem.y, "{w}");
-            assert_eq!(p.mem.height, 8, "{w}");
+            assert_eq!(p.mem.height, 7, "{w}");
             assert_eq!(p.gpu.y, p.mem.bottom(), "{w}");
             assert!(matches!(p.gpu.height, 3 | 9), "{w}");
             // The per-core grid sits directly below the CPU box, never after
@@ -402,7 +402,7 @@ mod tests {
         let folded = Dashboard::new(Rect::new(0, 0, 206, 56), 32, 1, 1, false, true);
         // The two-column shape survives the fold; only the GPU column shrinks.
         assert_eq!(folded.cpu.y, folded.mem.y);
-        assert_eq!(folded.mem.height, 8);
+        assert_eq!(folded.mem.height, 7);
         assert_eq!(folded.gpu.height, 3);
         assert_eq!(folded.cores.y, folded.cpu.bottom());
         // The reclaimed rows reach the process table instead of blank space.

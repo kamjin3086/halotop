@@ -31,7 +31,7 @@ pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     let m = &app.mem;
-    let gauge_width = inner.width as usize;
+    let gauge_width = (inner.width as usize).saturating_sub(2) / 2;
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
         Span::styled("avail ", Style::default().fg(app.theme.proc_misc())),
@@ -91,7 +91,7 @@ pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
         Span::styled(outgoing, Style::default().fg(app.theme.main_fg())),
     ]));
     // Short RAM and swap gauges; swap stays quiet without traffic or pressure.
-    lines.push(render_bar(
+    let mut ram_swap = render_bar(
         app,
         gauge::Bar::new(
             "RAM",
@@ -99,7 +99,8 @@ pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
             gauge_width,
             Kind::Mem,
         ),
-    ));
+    );
+    ram_swap.spans.push(Span::raw("  "));
     let mut swap_line = render_bar(
         app,
         gauge::Bar::new(
@@ -114,7 +115,8 @@ pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
             span.style = span.style.fg(app.theme.inactive_fg());
         }
     }
-    lines.push(swap_line);
+    ram_swap.spans.extend(swap_line.spans);
+    lines.push(ram_swap);
     let used = if m.available().is_some() {
         fmt_gb(m.mem_used_gb())
     } else {

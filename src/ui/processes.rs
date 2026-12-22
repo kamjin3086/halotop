@@ -41,9 +41,8 @@ const GPU_COLUMN: usize = 9;
 const GFX_COLUMN: usize = 10;
 const COMP_COLUMN: usize = 11;
 const DMA_COLUMN: usize = 12;
-const COMMAND_COLUMN: usize = 13;
 
-const COLUMNS: [Column; 14] = [
+const COLUMNS: [Column; 13] = [
     Column {
         header: "PID",
         sort: None,
@@ -148,14 +147,6 @@ const COLUMNS: [Column; 14] = [
         engine: true,
         align: Alignment::Right,
     },
-    Column {
-        header: "COMMAND",
-        sort: None,
-        width: None,
-        min_width: 110,
-        engine: false,
-        align: Alignment::Left,
-    },
 ];
 
 impl Column {
@@ -187,11 +178,7 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
     let mut columns: Vec<usize> = (0..COLUMNS.len())
         .filter(|&index| COLUMNS[index].shown(width, sort, engines))
         .collect();
-    let base = |index: usize| match COLUMNS[index].width {
-        Some(width) => width,
-        None if index == COMMAND_COLUMN => 10,
-        None => 6,
-    };
+    let base = |index: usize| COLUMNS[index].width.unwrap_or(6);
     let needed = |columns: &[usize]| -> u16 {
         columns.iter().map(|&i| base(i)).sum::<u16>()
             + (columns.len().saturating_sub(1) as u16) * COLUMN_SPACING
@@ -199,7 +186,6 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
     // Priorities: PID, NAME, RSS, CPU, and the combined sum for context.
     // Hide optional columns before squeezing identity or resident/CPU.
     for optional in [
-        COMMAND_COLUMN,
         GPU_COLUMN,
         SWAP_COLUMN,
         VRAM_COLUMN,
@@ -230,8 +216,14 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
         widths[name] += grow;
         free -= grow;
     }
-    if let Some(command) = columns.iter().position(|&i| i == COMMAND_COLUMN) {
-        widths[command] += free;
+    // Modest padding only on actual numeric columns; never invent a filler.
+    for (slot, &column) in columns.iter().enumerate() {
+        if column == NAME_COLUMN {
+            continue;
+        }
+        let grow = free.min(4);
+        widths[slot] += grow;
+        free -= grow;
     }
     TableLayout { columns, widths }
 }
@@ -287,7 +279,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             let cells = layout
                 .columns
                 .iter()
-                .map(|&column| cell_for(row, column, app, &pid, &name, &row.command))
+                .map(|&column| cell_for(row, column, app, &pid, &name))
                 .collect::<Vec<_>>();
             Row::new(cells).style(Style::default().fg(color))
         })
@@ -420,14 +412,7 @@ fn row_texts(row: &ProcRow, kind: Option<&RowKind>, grouped: bool) -> (String, S
     }
 }
 
-fn cell_for(
-    row: &ProcRow,
-    column: usize,
-    app: &App,
-    pid: &str,
-    name: &str,
-    command: &str,
-) -> Cell<'static> {
+fn cell_for(row: &ProcRow, column: usize, app: &App, pid: &str, name: &str) -> Cell<'static> {
     // Placeholders are dimmed so real numbers stand out.
     let dim = Style::default().fg(app.theme.inactive_fg());
     match column {
@@ -467,7 +452,6 @@ fn cell_for(
                 right(text)
             }
         }
-        COMMAND_COLUMN => Cell::from(command.to_string()).style(dim),
         GPU_COLUMN => match row.gpu_index() {
             Some(index) => right(index.to_string()),
             None => dimmed("-".to_string(), dim),
@@ -596,9 +580,9 @@ mod tests {
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{
-        COMMAND_COLUMN, CPU_COLUMN, DELTA_COLUMN, NAME_COLUMN, PID_COLUMN, RSS_COLUMN, SortKey,
-        TOTAL_COLUMN, TableLayout, engine_text, fmt_cpu, fmt_delta_kib, fmt_kib, fmt_opt_kib,
-        highlight_style, row_texts, table_layout,
+        CPU_COLUMN, DELTA_COLUMN, NAME_COLUMN, RSS_COLUMN, SortKey, TOTAL_COLUMN, TableLayout,
+        engine_text, fmt_cpu, fmt_delta_kib, fmt_kib, fmt_opt_kib, highlight_style, row_texts,
+        table_layout,
     };
     use crate::proc_groups::RowKind;
     use crate::processes::{GpuProc, ProcRow};
@@ -746,15 +730,20 @@ mod tests {
     }
 
     #[test]
-    fn command_column_uses_the_right_space_without_stretching_numbers() {
+    fn wide_columns_get_modest_padding_not_an_invented_filler_column() {
         for width in [120, 206, 260] {
             let layout = table_layout(width, Some(SortKey::Total), false);
             let total: u16 =
                 layout.widths.iter().sum::<u16>() + (layout.columns.len().saturating_sub(1)) as u16;
-            assert_eq!(total, width);
+            assert!(total <= width);
             assert!(width_of(&layout, NAME_COLUMN) <= 30);
-            assert!(width_of(&layout, COMMAND_COLUMN) >= 20);
-            for index in [PID_COLUMN, TOTAL_COLUMN, RSS_COLUMN, CPU_COLUMN] {
+            if width == 120 {
+                assert_eq!(total, width);
+            }
+            for &index in &layout.columns {
+                if index == NAME_COLUMN {
+                    continue;
+                }
                 assert!(
                     width_of(&layout, index) <= 12,
                     "{width}: {}",
@@ -762,12 +751,11 @@ mod tests {
                 );
             }
         }
-        for width in [80, 100] {
-            let layout = table_layout(width, None, false);
-            assert!(!layout.columns.contains(&COMMAND_COLUMN));
-        }
+        assert_eq!(
+            table_layout(206, Some(SortKey::Total), false).columns.len(),
+            10
+        );
         let layout = table_layout(206, Some(SortKey::Total), true);
-        assert!(layout.columns.contains(&COMMAND_COLUMN));
         assert!(layout.columns.contains(&column_for_sort(SortKey::Gfx)));
     }
 

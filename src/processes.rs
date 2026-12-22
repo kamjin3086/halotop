@@ -157,8 +157,8 @@ const CMDLINE_LIMIT: u64 = 4096;
 #[derive(Debug, Default)]
 pub struct ProcessCpuSampler {
     previous: HashMap<i32, CpuTicks>,
-    /// Read a bounded `/proc/<pid>/cmdline` during collection for the
-    /// optional command column and search. Disabled in lightweight tests.
+    /// Read `/proc/<pid>/cmdline` during collection when search needs it.
+    /// Off by default; no command text is retained after search ends.
     pub capture_commands: bool,
     /// Sampling clock advanced by each collection interval; RSS trend ages
     /// are measured against it.
@@ -285,8 +285,8 @@ pub struct ProcRow {
     /// old. `None` while a process is warming up, after its lifetime resets
     /// (pid reuse), or when its start time is unknown.
     pub rss_delta_kb: Option<i64>,
-    /// Readable command line when `ProcessCpuSampler::capture_commands` is
-    /// enabled and the process exposes it; empty otherwise.
+    /// Temporary search text, populated only when
+    /// `ProcessCpuSampler::capture_commands` is enabled.
     pub command: String,
 }
 
