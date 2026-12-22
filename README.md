@@ -44,7 +44,8 @@ rest of amdtop works.
 | **Load dashboard** | At 120 columns or more on a single-GPU host, CPU and core history stay together, with memory and GPU alongside. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
 | **Memory pressure** | Available RAM, shared memory, cache, dirty pages, tmpfs usage, swap-in/out rates and 10-second memory pressure. |
 | **CPU attribution** | `RSS` and `CPU%` stay together even at 80 columns. New profiles rank by combined allocations. Existing saved sort and filter choices still apply. |
-| **Persistence** | The sort column and the all/GPU filter are stored in `state.json` next to the existing collapse/theme state. |
+| **Persistence** | Sort, all/GPU filter, skin, theme and block style persist in `state.json`. |
+| **Presentation strategies** | Five skins share one data/input model: **Classic** (original stacked amdtop), **Signal** (warm alert dashboard), **Compact** (two-column dashboard), **Telemetry** (history charts) and **Cards** (resource cards beside processes). Skins only compose existing telemetry; selecting one suggests its palette. |
 
 ## Keys added by this fork
 
@@ -57,6 +58,7 @@ rest of amdtop works.
 | `f` | Pin the current target or release it to return to live ranking. Moving the cursor also follows the selected target. |
 | `e` | Toggle per-engine counters where space permits |
 | `p` | Pause or resume sampling, keeping navigation available |
+| `s` / `S` | Cycle presentation skin forward/backward; chooses the skin palette, then `t/T` can override it |
 | `?` | Toggle keyboard help |
 | `Esc` | Dismiss the active dialog, search or details; clear filter, follow and sort one layer at a time, then quit |
 | `d` | Show / hide the detail pane for the selected process |

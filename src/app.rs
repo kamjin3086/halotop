@@ -231,13 +231,17 @@ impl App {
 
     /// Cycle presentation strategies without changing collection or input state.
     pub fn cycle_skin(&mut self, forward: bool) -> std::io::Result<()> {
-        self.skin = self.skin.next(forward);
-        self.collapse.skin = self.skin.id().to_string();
+        self.apply_skin(self.skin.next(forward));
+        self.save_state()
+    }
+
+    fn apply_skin(&mut self, skin: SkinKind) {
+        self.skin = skin;
+        self.collapse.skin = skin.id().to_string();
         // A skin brings its intended palette; theme cycling remains independent.
-        self.theme_name = self.skin.default_theme().to_string();
+        self.theme_name = skin.default_theme().to_string();
         self.theme = Theme::load(&self.theme_name);
         self.collapse.theme = self.theme_name.clone();
-        self.save_state()
     }
 
     pub fn skin_name(&self) -> &'static str {
@@ -1199,6 +1203,25 @@ mod tests {
                         text.contains("python") && text.contains("RSS") && text.contains("CPU%")
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn ui_strategies_switch_without_touching_data_and_render_at_every_size() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = fixture();
+        assert_eq!(app.skin, super::SkinKind::Classic);
+        app.proc_snapshot = vec![row(123, "python", 2048)];
+        app.rebuild_proc_view();
+        for kind in super::SkinKind::ALL {
+            app.apply_skin(kind);
+            assert_eq!(app.skin_name(), kind.label());
+            assert_eq!(app.theme_name, kind.default_theme());
+            assert_eq!(app.proc_rows[0].pid, 123);
+            for (w, h) in [(80, 24), (120, 32), (206, 56)] {
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                term.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
             }
         }
     }
