@@ -31,7 +31,7 @@ pub(super) fn draw_memory(f: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     let m = &app.mem;
-    let gauge_width = (inner.width as usize).min(26);
+    let gauge_width = inner.width as usize;
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
         Span::styled("avail ", Style::default().fg(app.theme.proc_misc())),

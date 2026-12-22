@@ -159,7 +159,11 @@ impl App {
             cpu: CpuSampler::default(),
             mem: SystemMem::default(),
             proc_rows: Vec::new(),
-            proc_cpu: ProcessCpuSampler::default(),
+            proc_cpu: {
+                let mut sampler = ProcessCpuSampler::default();
+                sampler.capture_commands = true;
+                sampler
+            },
             proc_snapshot: Vec::new(),
             proc_sort,
             proc_all,
@@ -358,22 +362,6 @@ impl App {
     /// pure view on top of it, so `a` does not need a second read of `/proc`
     /// whose CPU delta would cover a fraction of the sampling interval.
     fn rebuild_proc_view(&mut self) {
-        // Search must also work immediately on a paused snapshot, without
-        // refreshing CPU baselines. Drop command data when the filter clears.
-        let capture = self.view.editing || !self.view.query.is_empty();
-        if capture != self.proc_cpu.capture_commands {
-            self.proc_cpu.capture_commands = capture;
-            for row in &mut self.proc_snapshot {
-                if !capture {
-                    row.command = String::new();
-                } else if row.command.is_empty()
-                    && let Some(start) = row.start_ticks
-                    && live_start(row.pid) == Some(start)
-                {
-                    row.command = processes::read_command(std::path::Path::new("/proc"), row.pid);
-                }
-            }
-        }
         self.proc_rows = self
             .view
             .build(&self.proc_snapshot, !self.proc_all, self.proc_sort);
@@ -1185,11 +1173,33 @@ mod tests {
     }
 
     #[test]
-    fn workflow_can_search_a_command_on_the_first_paused_frame() {
+    fn workflow_command_column_uses_wide_terminal_space() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = fixture();
+        let mut entry = row(123, "python", 2048);
+        entry.command = "/opt/venv/bin/python main.py --port 8188".into();
+        app.proc_snapshot = vec![entry];
+        app.rebuild_proc_view();
+        let mut t = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        t.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+        let text = t
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(text.contains("COMMAND"));
+        assert!(text.contains("--port 8188"));
+    }
+
+    #[test]
+    fn workflow_search_reads_commands_from_the_paused_snapshot() {
         let mut app = fixture();
         let pid = super::kill::self_pid();
         let mut current = row(pid, "test", 1);
         current.start_ticks = super::live_start(pid);
+        current.command = "test --model llama".into();
         app.proc_snapshot = vec![current];
         app.paused = true;
         crate::handle_key(
@@ -1197,10 +1207,15 @@ mod tests {
             crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('/')),
         )
         .unwrap();
-        assert!(!app.proc_rows[0].command.is_empty());
+        crate::handle_key(
+            &mut app,
+            crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('m')),
+        )
+        .unwrap();
+        assert!(app.view.query.ends_with('m'));
         app.view.editing = false;
         app.update_query();
-        assert!(app.proc_rows[0].command.is_empty());
+        assert_eq!(app.proc_rows[0].command, "test --model llama");
     }
 
     #[test]

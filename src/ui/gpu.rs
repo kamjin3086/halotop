@@ -24,12 +24,16 @@ fn activity_note(busy: Option<u16>, has_time: bool, kfd: bool) -> Option<&'stati
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let unattributed = app.gpu_unattributed_bytes();
-    let title = if unattributed >= (512 << 20) {
-        let gib = unattributed as f64 / (1u64 << 30) as f64;
-        format!("GPU  {gib:.1}G unattributed")
+    let identity = if app.gpus.len() == 1 {
+        format!(" · {}", short_name(&app.gpus[0].device_path.device_name))
     } else {
-        "GPU".into()
+        format!(" · {} devices", app.gpus.len())
     };
+    let mut title = format!("GPU{identity}");
+    if unattributed >= (512 << 20) {
+        let gib = unattributed as f64 / (1u64 << 30) as f64;
+        title.push_str(&format!(" · {gib:.1}G unattributed"));
+    }
     let note = app.active_apps().find_map(|a| {
         let clients = &a.stat.fdinfo.proc_usage;
         let has_time = clients

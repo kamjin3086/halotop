@@ -41,8 +41,9 @@ const GPU_COLUMN: usize = 9;
 const GFX_COLUMN: usize = 10;
 const COMP_COLUMN: usize = 11;
 const DMA_COLUMN: usize = 12;
+const COMMAND_COLUMN: usize = 13;
 
-const COLUMNS: [Column; 13] = [
+const COLUMNS: [Column; 14] = [
     Column {
         header: "PID",
         sort: None,
@@ -147,6 +148,14 @@ const COLUMNS: [Column; 13] = [
         engine: true,
         align: Alignment::Right,
     },
+    Column {
+        header: "COMMAND",
+        sort: None,
+        width: None,
+        min_width: 110,
+        engine: false,
+        align: Alignment::Left,
+    },
 ];
 
 impl Column {
@@ -178,7 +187,11 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
     let mut columns: Vec<usize> = (0..COLUMNS.len())
         .filter(|&index| COLUMNS[index].shown(width, sort, engines))
         .collect();
-    let base = |index: usize| COLUMNS[index].width.unwrap_or(6);
+    let base = |index: usize| match COLUMNS[index].width {
+        Some(width) => width,
+        None if index == COMMAND_COLUMN => 10,
+        None => 6,
+    };
     let needed = |columns: &[usize]| -> u16 {
         columns.iter().map(|&i| base(i)).sum::<u16>()
             + (columns.len().saturating_sub(1) as u16) * COLUMN_SPACING
@@ -186,6 +199,7 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
     // Priorities: PID, NAME, RSS, CPU, and the combined sum for context.
     // Hide optional columns before squeezing identity or resident/CPU.
     for optional in [
+        COMMAND_COLUMN,
         GPU_COLUMN,
         SWAP_COLUMN,
         VRAM_COLUMN,
@@ -203,7 +217,6 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
             if sort.is_some() && COLUMNS[optional].sort == sort {
                 continue;
             }
-            // TOTAL stays while it still fits the identity rows; it is visually useful.
             if optional == TOTAL_COLUMN && needed(&columns) <= width + 9 {
                 continue;
             }
@@ -211,9 +224,14 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
         }
     }
     let mut widths: Vec<u16> = columns.iter().map(|&i| base(i)).collect();
+    let mut free = width.saturating_sub(needed(&columns));
     if let Some(name) = columns.iter().position(|&i| i == NAME_COLUMN) {
-        let free = width.saturating_sub(needed(&columns));
-        widths[name] += free.min(24);
+        let grow = free.min(24);
+        widths[name] += grow;
+        free -= grow;
+    }
+    if let Some(command) = columns.iter().position(|&i| i == COMMAND_COLUMN) {
+        widths[command] += free;
     }
     TableLayout { columns, widths }
 }
@@ -269,7 +287,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             let cells = layout
                 .columns
                 .iter()
-                .map(|&column| cell_for(row, column, app, &pid, &name))
+                .map(|&column| cell_for(row, column, app, &pid, &name, &row.command))
                 .collect::<Vec<_>>();
             Row::new(cells).style(Style::default().fg(color))
         })
@@ -402,7 +420,14 @@ fn row_texts(row: &ProcRow, kind: Option<&RowKind>, grouped: bool) -> (String, S
     }
 }
 
-fn cell_for(row: &ProcRow, column: usize, app: &App, pid: &str, name: &str) -> Cell<'static> {
+fn cell_for(
+    row: &ProcRow,
+    column: usize,
+    app: &App,
+    pid: &str,
+    name: &str,
+    command: &str,
+) -> Cell<'static> {
     // Placeholders are dimmed so real numbers stand out.
     let dim = Style::default().fg(app.theme.inactive_fg());
     match column {
@@ -442,6 +467,7 @@ fn cell_for(row: &ProcRow, column: usize, app: &App, pid: &str, name: &str) -> C
                 right(text)
             }
         }
+        COMMAND_COLUMN => Cell::from(command.to_string()).style(dim),
         GPU_COLUMN => match row.gpu_index() {
             Some(index) => right(index.to_string()),
             None => dimmed("-".to_string(), dim),
@@ -518,24 +544,16 @@ fn row_highlight_style(app: &App) -> Style {
     highlight_style(
         app.theme.selected_bg(),
         app.theme.selected_fg(),
-        app.theme.inactive_fg(),
         app.section == Section::Processes,
     )
 }
 
 /// The selected row is emphasised only while the processes panel owns the
 /// focus; elsewhere it stays a context band without bold or bright text.
-fn highlight_style(
-    selected_bg: Color,
-    selected_fg: Color,
-    inactive_fg: Color,
-    focused: bool,
-) -> Style {
-    let mut style = Style::default().bg(selected_bg);
+fn highlight_style(selected_bg: Color, selected_fg: Color, focused: bool) -> Style {
+    let mut style = Style::default().bg(selected_bg).fg(selected_fg);
     if focused {
-        style = style.fg(selected_fg).add_modifier(Modifier::BOLD);
-    } else {
-        style = style.fg(inactive_fg);
+        style = style.add_modifier(Modifier::BOLD);
     }
     style
 }
@@ -578,9 +596,9 @@ mod tests {
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{
-        CPU_COLUMN, DELTA_COLUMN, NAME_COLUMN, RSS_COLUMN, SortKey, TOTAL_COLUMN, TableLayout,
-        engine_text, fmt_cpu, fmt_delta_kib, fmt_kib, fmt_opt_kib, highlight_style, row_texts,
-        table_layout,
+        COMMAND_COLUMN, CPU_COLUMN, DELTA_COLUMN, NAME_COLUMN, PID_COLUMN, RSS_COLUMN, SortKey,
+        TOTAL_COLUMN, TableLayout, engine_text, fmt_cpu, fmt_delta_kib, fmt_kib, fmt_opt_kib,
+        highlight_style, row_texts, table_layout,
     };
     use crate::proc_groups::RowKind;
     use crate::processes::{GpuProc, ProcRow};
@@ -728,25 +746,29 @@ mod tests {
     }
 
     #[test]
-    fn compact_columns_leave_spare_width_unused_instead_of_stretching() {
-        for width in [80, 100, 120, 206, 260] {
+    fn command_column_uses_the_right_space_without_stretching_numbers() {
+        for width in [120, 206, 260] {
             let layout = table_layout(width, Some(SortKey::Total), false);
             let total: u16 =
                 layout.widths.iter().sum::<u16>() + (layout.columns.len().saturating_sub(1)) as u16;
-            assert!(total <= width, "{width}: {total}");
+            assert_eq!(total, width);
             assert!(width_of(&layout, NAME_COLUMN) <= 30);
-            let rooms: Vec<_> = layout
-                .columns
-                .iter()
-                .map(|&i| width_of(&layout, i))
-                .collect();
-            assert!(rooms.iter().all(|w| *w < 40), "{width}: {rooms:?}");
+            assert!(width_of(&layout, COMMAND_COLUMN) >= 20);
+            for index in [PID_COLUMN, TOTAL_COLUMN, RSS_COLUMN, CPU_COLUMN] {
+                assert!(
+                    width_of(&layout, index) <= 12,
+                    "{width}: {}",
+                    super::COLUMNS[index].header
+                );
+            }
         }
-        for width in [206, 260] {
-            let layout = table_layout(width, Some(SortKey::Total), true);
-            assert!(width_of(&layout, NAME_COLUMN) <= 30);
-            assert!(layout.columns.contains(&column_for_sort(SortKey::Gfx)));
+        for width in [80, 100] {
+            let layout = table_layout(width, None, false);
+            assert!(!layout.columns.contains(&COMMAND_COLUMN));
         }
+        let layout = table_layout(206, Some(SortKey::Total), true);
+        assert!(layout.columns.contains(&COMMAND_COLUMN));
+        assert!(layout.columns.contains(&column_for_sort(SortKey::Gfx)));
     }
 
     #[test]
@@ -784,8 +806,8 @@ mod tests {
     }
 
     #[test]
-    fn selection_loses_its_emphasis_outside_the_panel() {
-        let focused = highlight_style(Color::Blue, Color::White, Color::Gray, true);
+    fn selection_stays_readable_when_the_panel_loses_focus() {
+        let focused = highlight_style(Color::Blue, Color::White, true);
         assert_eq!(
             focused,
             Style::default()
@@ -793,8 +815,8 @@ mod tests {
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD)
         );
-        let dimmed = highlight_style(Color::Blue, Color::White, Color::Gray, false);
-        assert_eq!(dimmed, Style::default().bg(Color::Blue).fg(Color::Gray));
+        let unfocused = highlight_style(Color::Blue, Color::White, false);
+        assert_eq!(unfocused, Style::default().bg(Color::Blue).fg(Color::White));
     }
 
     #[test]
