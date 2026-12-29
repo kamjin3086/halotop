@@ -451,7 +451,9 @@ def render_snapshot(
     return width, height
 
 
-def write_capture_state(config_home: Path, theme: str, block_style: int) -> None:
+def write_capture_state(
+    config_home: Path, theme: str, block_style: int, skin: str
+) -> None:
     state_path = config_home / "amdtop/state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(
@@ -462,6 +464,7 @@ def write_capture_state(config_home: Path, theme: str, block_style: int) -> None
                 "npu": False,
                 "processes": False,
                 "theme": theme,
+                "skin": skin,
                 "block_style": block_style,
             }
         )
@@ -585,6 +588,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="amdtop theme stored in the isolated capture state",
     )
     parser.add_argument(
+        "--skin",
+        default="",
+        help="amdtop skin strategy stored in the capture state; empty keeps the app default",
+    )
+    parser.add_argument(
         "--block-style",
         type=nonnegative_int,
         default=0,
@@ -680,7 +688,7 @@ def main() -> int:
         prefix="amdtop-screenshot-"
     ) as temporary_directory:
         config_home = Path(temporary_directory)
-        write_capture_state(config_home, args.theme, args.block_style)
+        write_capture_state(config_home, args.theme, args.block_style, args.skin)
         try:
             loaders = start_cpu_loaders(load_cores, args.capture_seconds + 3)
             snapshot, candidate_elapsed = capture_terminal(

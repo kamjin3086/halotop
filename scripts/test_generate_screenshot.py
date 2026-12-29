@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.generate_screenshot import (
     build_parser,
@@ -6,6 +9,7 @@ from scripts.generate_screenshot import (
     choose_auto_cores,
     color_to_rgb,
     parse_cpu_cores,
+    write_capture_state,
     xterm_rgb,
 )
 
@@ -45,6 +49,15 @@ class ScreenshotHelperTests(unittest.TestCase):
 
     def test_canvas_size_includes_cell_grid_and_margin(self):
         self.assertEqual(canvas_size(188, 46, 10, 20, 4), (1888, 928))
+
+    def test_skin_defaults_to_application_default_and_reaches_capture_state(self):
+        args = build_parser().parse_args([])
+        self.assertEqual(args.skin, "")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_capture_state(Path(tmp), "violet-alert", 0, "signal")
+            state = json.loads((Path(tmp) / "amdtop" / "state.json").read_text())
+        self.assertEqual(state["theme"], "violet-alert")
+        self.assertEqual(state["skin"], "signal")
 
 
 if __name__ == "__main__":
