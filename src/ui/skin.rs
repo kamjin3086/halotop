@@ -49,10 +49,10 @@ impl SkinKind {
     pub fn default_theme(self) -> &'static str {
         match self {
             Self::Classic => "tokyo-night",
-            Self::Signal => "gruvbox_material_dark",
-            Self::Compact => "tokyo-storm",
-            Self::Telemetry => "everforest-dark-hard",
-            Self::Cards => "nord",
+            Self::Signal => "violet-alert",
+            Self::Compact => "cyan-phosphor",
+            Self::Telemetry => "amber-crt",
+            Self::Cards => "soft-dusk",
         }
     }
 
@@ -131,5 +131,16 @@ mod tests {
         assert_eq!(SkinKind::from_id("not-a-skin"), None);
         assert_eq!(SkinKind::ALL[0], SkinKind::Classic);
         assert_eq!(SkinKind::Classic.next(false), SkinKind::Cards);
+    }
+
+    /// The four skins with a reference comp must suggest the palette derived
+    /// from that comp; Classic keeps the upstream default until it has a comp.
+    #[test]
+    fn design_backed_skins_default_to_their_reference_palettes() {
+        assert_eq!(SkinKind::Classic.default_theme(), "tokyo-night");
+        assert_eq!(SkinKind::Signal.default_theme(), "violet-alert");
+        assert_eq!(SkinKind::Compact.default_theme(), "cyan-phosphor");
+        assert_eq!(SkinKind::Telemetry.default_theme(), "amber-crt");
+        assert_eq!(SkinKind::Cards.default_theme(), "soft-dusk");
     }
 }
