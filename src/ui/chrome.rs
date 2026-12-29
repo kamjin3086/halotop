@@ -76,9 +76,12 @@ pub(super) fn draw_header(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub(super) fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
-    let bg = app.theme.selected_bg();
-    let style = Style::default().bg(bg).fg(app.theme.selected_fg());
-    let key = style.add_modifier(Modifier::BOLD);
+    // Reference comps show a transparent footer: tinted key glyphs (misc)
+    // with dim labels (inactive), never a solid selected-background bar.
+    let key = Style::default()
+        .fg(app.theme.proc_misc())
+        .add_modifier(Modifier::BOLD);
+    let dim = Style::default().fg(app.theme.inactive_fg());
     let mut line = Line::default();
     if app.view.editing {
         line.spans.push(Span::styled(" Search / ", key));
@@ -93,7 +96,8 @@ pub(super) fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         line.spans.extend(query.spans);
         line.spans.push(Span::styled("▏", key));
         if line.width() + 35 <= area.width as usize {
-            line.spans.push(Span::raw("   Enter apply   Esc clear"));
+            line.spans
+                .push(Span::styled("   Enter apply   Esc clear", dim));
         }
     } else {
         let shortcuts = [
@@ -119,14 +123,15 @@ pub(super) fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
             }
             line.spans.extend([
                 Span::styled(format!(" {ch} "), key),
-                Span::styled(format!("{label} "), style),
+                Span::styled(format!("{label} "), dim),
             ]);
         }
         let gap = (area.width as usize).saturating_sub(line.width() + tail.len());
-        line.spans
-            .push(Span::styled(format!("{}{tail}", " ".repeat(gap)), style));
+        line.spans.push(Span::raw(" ".repeat(gap)));
+        line.spans.push(Span::styled(" q ", key));
+        line.spans.push(Span::styled("quit ", dim));
     }
-    f.render_widget(Paragraph::new(line).style(style), area);
+    f.render_widget(Paragraph::new(line), area);
 }
 
 pub(super) fn help(f: &mut Frame, area: Rect, app: &App) {
@@ -199,8 +204,42 @@ pub(super) fn help(f: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use crate::app::App;
+
     #[test]
     fn timestamps_follow_timezone_not_utc_assumption() {
         assert!(super::clock_string().contains('-'));
+    }
+
+    /// The reference comps show a transparent footer with tinted key glyphs
+    /// and dim labels — never a solid selected-background bar.
+    #[test]
+    fn footer_is_untinted_with_colored_keys_and_dim_labels() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
+        let mut app = App::init();
+        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+
+        terminal
+            .draw(|frame| super::draw_footer(frame, ratatui::layout::Rect::new(0, 0, 120, 1), &app))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let selected_bg = app.theme.selected_bg();
+        let mut colored_keys = 0;
+        let mut dim_labels = 0;
+        for x in 0..120u16 {
+            let cell = &buffer[(x, 0)];
+            assert_ne!(cell.bg, selected_bg, "footer must not paint selected bg");
+            if cell.fg == app.theme.proc_misc() {
+                colored_keys += 1;
+            }
+            if cell.fg == app.theme.inactive_fg() {
+                dim_labels += 1;
+            }
+        }
+        assert!(colored_keys > 5, "footer keys must use the misc role");
+        assert!(dim_labels > 5, "footer labels must use the inactive role");
     }
 }
