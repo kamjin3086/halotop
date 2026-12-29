@@ -5,7 +5,12 @@ pub(super) const BUILTIN_THEMES: &[(&str, &str)] = &[
         "adwaita-dark",
         include_str!("../../themes/adwaita-dark.toml"),
     ),
+    ("amber-crt", include_str!("../../themes/amber-crt.toml")),
     ("ayu", include_str!("../../themes/ayu.toml")),
+    (
+        "cyan-phosphor",
+        include_str!("../../themes/cyan-phosphor.toml"),
+    ),
     ("dracula", include_str!("../../themes/dracula.toml")),
     ("dusklight", include_str!("../../themes/dusklight.toml")),
     (
@@ -87,6 +92,7 @@ pub(super) const BUILTIN_THEMES: &[(&str, &str)] = &[
         "phoenix-night",
         include_str!("../../themes/phoenix-night.toml"),
     ),
+    ("soft-dusk", include_str!("../../themes/soft-dusk.toml")),
     (
         "solarized_dark",
         include_str!("../../themes/solarized_dark.toml"),
@@ -102,6 +108,10 @@ pub(super) const BUILTIN_THEMES: &[(&str, &str)] = &[
         include_str!("../../themes/tomorrow-night.toml"),
     ),
     ("twilight", include_str!("../../themes/twilight.toml")),
+    (
+        "violet-alert",
+        include_str!("../../themes/violet-alert.toml"),
+    ),
     ("whiteout", include_str!("../../themes/whiteout.toml")),
 ];
 

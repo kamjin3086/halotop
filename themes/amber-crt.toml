@@ -1,0 +1,70 @@
+schema = 1
+name = "amber-crt"
+
+# Calibrated from the Telemetry reference comp (tmp/d35c38d5-*.webp):
+# black field with a single amber identity, active-green accents, red
+# swap warnings, amber-on-black selection.
+
+[palette]
+bg = "#0a0a0a"
+fg = "#f09000"
+accent = "#f09000"
+muted = "#a87840"
+green = "#45d078"
+yellow = "#e8a927"
+red = "#e05252"
+
+[ui]
+background = "$bg"
+foreground = "$fg"
+title = "$fg"
+highlight = "$fg"
+selected_background = "#f09000"
+selected_foreground = "#100800"
+inactive = "$muted"
+graph_text = "$fg"
+misc = "$fg"
+
+[stats]
+clock = "$fg"
+power = "$fg"
+fan = "$fg"
+bandwidth = "$fg"
+
+[borders]
+cpu = "#7a5a30"
+gpu = "#7a5a30"
+memory = "#7a5a30"
+npu = "#7a5a30"
+processes = "#7a5a30"
+
+[gradients.temperature]
+stops = [
+  { at = 0.0, color = "$yellow" },
+  { at = 0.5, color = "$fg" },
+  { at = 1.0, color = "$red" },
+]
+
+[gradients.cpu]
+stops = [
+  { at = 0.0, color = "$fg" },
+  { at = 1.0, color = "$green" },
+]
+
+[gradients.gpu]
+stops = [
+  { at = 0.0, color = "$fg" },
+  { at = 1.0, color = "$green" },
+]
+
+[gradients.memory]
+stops = [{ at = 0.0, color = "$fg" }]
+
+[gradients.npu]
+stops = [{ at = 0.0, color = "$fg" }]
+
+[gradients.process]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 1.0, color = "$red" },
+]

@@ -1,0 +1,77 @@
+schema = 1
+name = "violet-alert"
+
+# Calibrated from the Signal reference comp (tmp/60f5be4c-*.webp):
+# indigo field, violet selection bars, magenta brand, cyan keys, slate
+# borders, orange anomaly banner (temperature-gradient midpoint).
+
+[palette]
+bg = "#282a36"
+fg = "#f0f0f0"
+accent = "#b490f0"
+muted = "#687080"
+green = "#62e08c"
+yellow = "#e8f094"
+red = "#ef6a88"
+
+[ui]
+background = "$bg"
+foreground = "$fg"
+title = "$fg"
+highlight = "#e068c8"
+selected_background = "$accent"
+selected_foreground = "$fg"
+inactive = "$muted"
+graph_text = "$fg"
+misc = "#79c6e0"
+
+[stats]
+clock = "$fg"
+power = "$fg"
+fan = "$fg"
+bandwidth = "#79c6e0"
+
+[borders]
+cpu = "#626a80"
+gpu = "#626a80"
+memory = "#626a80"
+npu = "#626a80"
+processes = "#626a80"
+
+[gradients.temperature]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 0.5, color = "#d99c62" },
+  { at = 1.0, color = "$red" },
+]
+
+[gradients.cpu]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 1.0, color = "$yellow" },
+]
+
+[gradients.gpu]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 0.5, color = "$yellow" },
+  { at = 1.0, color = "#f072c0" },
+]
+
+[gradients.memory]
+stops = [
+  { at = 0.0, color = "#b490f0" },
+  { at = 1.0, color = "#c9aef5" },
+]
+
+[gradients.npu]
+stops = [
+  { at = 0.0, color = "$muted" },
+  { at = 1.0, color = "$accent" },
+]
+
+[gradients.process]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 1.0, color = "#f072c0" },
+]

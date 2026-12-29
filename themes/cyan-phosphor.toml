@@ -1,0 +1,81 @@
+schema = 1
+name = "cyan-phosphor"
+
+# Calibrated from the Compact reference comp (tmp/c8b43c70-*.webp):
+# near-black field, cyan borders and accents, amber warnings and swap,
+# green core blocks, dark-teal selection.
+
+[palette]
+bg = "#081018"
+fg = "#e8f4f8"
+accent = "#26c6da"
+muted = "#56666e"
+green = "#4fa873"
+yellow = "#f0a000"
+red = "#f05050"
+
+[ui]
+background = "$bg"
+foreground = "$fg"
+title = "$fg"
+highlight = "$accent"
+selected_background = "#0a2f3d"
+selected_foreground = "$fg"
+inactive = "$muted"
+graph_text = "$fg"
+misc = "$accent"
+
+[stats]
+clock = "$fg"
+power = "$yellow"
+fan = "$fg"
+bandwidth = "$accent"
+
+[borders]
+cpu = "$accent"
+gpu = "$accent"
+memory = "$accent"
+npu = "$accent"
+processes = "$accent"
+
+[gradients.temperature]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 0.5, color = "$yellow" },
+  { at = 1.0, color = "$red" },
+]
+
+[gradients.cpu]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 0.6, color = "#e8c060" },
+  { at = 1.0, color = "$yellow" },
+]
+
+[gradients.gpu]
+stops = [
+  { at = 0.0, color = "$accent" },
+  { at = 0.6, color = "$yellow" },
+  { at = 1.0, color = "$red" },
+]
+
+[gradients.memory]
+# Comp: low fills (RAM/GTT) stay cyan; high fills (VRAM/SWP) turn amber.
+stops = [
+  { at = 0.0, color = "$accent" },
+  { at = 0.72, color = "$accent" },
+  { at = 0.78, color = "$yellow" },
+  { at = 1.0, color = "$yellow" },
+]
+
+[gradients.npu]
+stops = [
+  { at = 0.0, color = "$muted" },
+  { at = 1.0, color = "$yellow" },
+]
+
+[gradients.process]
+stops = [
+  { at = 0.0, color = "$accent" },
+  { at = 1.0, color = "$yellow" },
+]

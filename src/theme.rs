@@ -756,15 +756,19 @@ stops = [
     #[test]
     fn complete_builtin_collection_is_embedded_and_valid() {
         let names = Theme::builtin_names();
-        assert_eq!(names.len(), 41);
+        assert_eq!(names.len(), 45);
         for expected in [
+            "amber-crt",
+            "cyan-phosphor",
             "dracula",
             "everforest-dark-hard",
             "gruvbox_dark",
             "nord",
             "onedark",
+            "soft-dusk",
             "solarized_dark",
             "tokyo-night",
+            "violet-alert",
         ] {
             assert!(
                 names.contains(&expected),
@@ -818,6 +822,61 @@ stops = [
         assert_eq!(to_rgb(Color::Indexed(21)), (0, 0, 255));
         assert_eq!(to_rgb(Color::Indexed(231)), (255, 255, 255));
         assert_eq!(to_rgb(Color::Indexed(232)), (8, 8, 8));
+    }
+
+    /// Palettes calibrated from the four reference comps in the design pass
+    /// (Pillow/numpy region sampling). Roles below are the contract the skins
+    /// rely on; the sampled hex values are the source of truth.
+    #[test]
+    fn design_palettes_match_the_reference_comps() {
+        let violet = Theme::load_from("violet-alert", &[]);
+        assert_eq!(violet.main_bg(), Some(Color::Rgb(0x28, 0x2a, 0x36)));
+        assert_eq!(violet.main_fg(), Color::Rgb(0xf0, 0xf0, 0xf0));
+        assert_eq!(violet.hi_fg(), Color::Rgb(0xe0, 0x68, 0xc8));
+        assert_eq!(violet.selected_bg(), Color::Rgb(0xb4, 0x90, 0xf0));
+        assert_eq!(violet.proc_misc(), Color::Rgb(0x79, 0xc6, 0xe0));
+        assert_eq!(
+            violet.box_color(SectionBox::Cpu),
+            Color::Rgb(0x62, 0x6a, 0x80)
+        );
+        assert_eq!(violet.temp().sample(0.5), Color::Rgb(0xd9, 0x9c, 0x62));
+        assert_eq!(violet.used().sample(0.0), Color::Rgb(0xb4, 0x90, 0xf0));
+
+        let cyan = Theme::load_from("cyan-phosphor", &[]);
+        assert_eq!(cyan.main_bg(), Some(Color::Rgb(0x08, 0x10, 0x18)));
+        assert_eq!(cyan.hi_fg(), Color::Rgb(0x26, 0xc6, 0xda));
+        assert_eq!(cyan.selected_bg(), Color::Rgb(0x0a, 0x2f, 0x3d));
+        assert_eq!(cyan.proc_misc(), Color::Rgb(0x26, 0xc6, 0xda));
+        assert_eq!(
+            cyan.box_color(SectionBox::Cpu),
+            Color::Rgb(0x26, 0xc6, 0xda)
+        );
+        assert_eq!(cyan.temp().sample(0.5), Color::Rgb(0xf0, 0xa0, 0x00));
+        // Comp shows low fills (RAM/GTT) cyan and high fills (VRAM/SWP) amber.
+        assert_eq!(cyan.used().sample(0.2), Color::Rgb(0x26, 0xc6, 0xda));
+        assert_eq!(cyan.used().sample(0.71), Color::Rgb(0x26, 0xc6, 0xda));
+        assert_eq!(cyan.used().sample(0.8), Color::Rgb(0xf0, 0xa0, 0x00));
+
+        let amber = Theme::load_from("amber-crt", &[]);
+        assert_eq!(amber.main_bg(), Some(Color::Rgb(0x0a, 0x0a, 0x0a)));
+        assert_eq!(amber.selected_bg(), Color::Rgb(0xf0, 0x90, 0x00));
+        assert_eq!(amber.selected_fg(), Color::Rgb(0x10, 0x08, 0x00));
+        assert_eq!(
+            amber.box_color(SectionBox::Cpu),
+            Color::Rgb(0x7a, 0x5a, 0x30)
+        );
+        assert_eq!(amber.temp().sample(0.5), Color::Rgb(0xf0, 0x90, 0x00));
+
+        let dusk = Theme::load_from("soft-dusk", &[]);
+        assert_eq!(dusk.main_bg(), Some(Color::Rgb(0x18, 0x18, 0x28)));
+        assert_eq!(dusk.title(), Color::Rgb(0x7e, 0xc8, 0xd8));
+        assert_eq!(dusk.selected_bg(), Color::Rgb(0x2c, 0x32, 0x42));
+        assert_eq!(dusk.proc_misc(), Color::Rgb(0x7e, 0xc8, 0xd8));
+        assert_eq!(
+            dusk.box_color(SectionBox::Cpu),
+            Color::Rgb(0x3a, 0x40, 0x50)
+        );
+        assert_eq!(dusk.temp().sample(0.5), Color::Rgb(0xf2, 0xa8, 0x87));
     }
 
     #[test]

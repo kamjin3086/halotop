@@ -1,0 +1,76 @@
+schema = 1
+name = "soft-dusk"
+
+# Calibrated from the Cards reference comp (tmp/d66cd7da-*.webp):
+# indigo field with slate borders, teal labels, lavender/teal memory
+# bars, salmon GPU bars, gently lighter selection.
+
+[palette]
+bg = "#181828"
+fg = "#e0e0f0"
+accent = "#7ec8d8"
+muted = "#6a7080"
+green = "#7ec98f"
+yellow = "#f2a887"
+red = "#e07070"
+
+[ui]
+background = "$bg"
+foreground = "$fg"
+title = "$accent"
+highlight = "$accent"
+selected_background = "#2c3242"
+selected_foreground = "$fg"
+inactive = "$muted"
+graph_text = "$fg"
+misc = "$accent"
+
+[stats]
+clock = "$fg"
+power = "$yellow"
+fan = "$fg"
+bandwidth = "$accent"
+
+[borders]
+cpu = "#3a4050"
+gpu = "#3a4050"
+memory = "#3a4050"
+npu = "#3a4050"
+processes = "#3a4050"
+
+[gradients.temperature]
+stops = [
+  { at = 0.0, color = "$green" },
+  { at = 0.5, color = "$yellow" },
+  { at = 1.0, color = "$red" },
+]
+
+[gradients.cpu]
+stops = [
+  { at = 0.0, color = "$muted" },
+  { at = 1.0, color = "$green" },
+]
+
+[gradients.gpu]
+stops = [
+  { at = 0.0, color = "$yellow" },
+  { at = 1.0, color = "#e88a6a" },
+]
+
+[gradients.memory]
+stops = [
+  { at = 0.0, color = "#a9b1f2" },
+  { at = 0.7, color = "#7fd0cf" },
+]
+
+[gradients.npu]
+stops = [
+  { at = 0.0, color = "$muted" },
+  { at = 1.0, color = "#a9b1f2" },
+]
+
+[gradients.process]
+stops = [
+  { at = 0.0, color = "#a9b1f2" },
+  { at = 1.0, color = "#7fd0cf" },
+]
