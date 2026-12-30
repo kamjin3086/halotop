@@ -327,6 +327,17 @@ fn non_neg_u32(raw: i64) -> Option<u32> {
     u32::try_from(raw).ok()
 }
 
+/// CPU package temperature arrives in milli-degrees. Check the sign before
+/// dividing: truncating first would turn a −999…−1 m°C fault reading into
+/// `0`, which the JSON contract reserves for a real zero degrees.
+fn temp_u32_from_milli(milli: i64) -> Option<u32> {
+    if milli >= 0 {
+        Some((milli / 1000) as u32)
+    } else {
+        None
+    }
+}
+
 #[derive(Serialize)]
 struct SnapshotJson {
     schema_version: u8,
@@ -461,9 +472,7 @@ fn snapshot_json(app: &App, detail: bool) -> SnapshotJson {
             .and_then(|s| s.all_cpu_core_freq_info.iter().map(|core| core.cur).max())
             .filter(|freq| *freq > 0)
             .map(|freq| f64::from(freq) / 1000.0),
-        temp_c: sensors
-            .and_then(|s| s.tctl)
-            .and_then(|tctl| non_neg_u32(tctl / 1000)),
+        temp_c: sensors.and_then(|s| s.tctl).and_then(temp_u32_from_milli),
         power_w: sensors
             .and_then(|s| s.average_power.as_ref())
             .map(|power| power.value),
@@ -726,6 +735,15 @@ mod tests {
         assert_eq!(proc["sum_bytes"], 512i64 << 20);
         assert!(proc["gtt_bytes"].is_null());
         assert!(proc.get("detail").is_none());
+    }
+
+    #[test]
+    fn milli_degree_temps_never_truncate_faults_to_zero() {
+        assert_eq!(super::temp_u32_from_milli(-999), None);
+        assert_eq!(super::temp_u32_from_milli(-1000), None);
+        assert_eq!(super::temp_u32_from_milli(-1), None);
+        assert_eq!(super::temp_u32_from_milli(0), Some(0));
+        assert_eq!(super::temp_u32_from_milli(42_500), Some(42));
     }
 
     #[test]
