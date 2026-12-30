@@ -486,6 +486,20 @@ mod tests {
     }
 
     #[test]
+    fn picker_help_line_stays_visible_when_the_list_outgrows_the_area() {
+        let mut app = test_app();
+        app.open_picker(crate::app::PickerKind::Theme);
+        let mut terminal = Terminal::new(TestBackend::new(120, 10)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        assert!(
+            find_row(buf, width, "esc cancel").is_some(),
+            "help line must survive areas shorter than the list"
+        );
+    }
+
+    #[test]
     fn theme_picker_overlay_marks_the_current_theme_and_lists_every_name() {
         let mut app = test_app();
         app.open_picker(crate::app::PickerKind::Theme);

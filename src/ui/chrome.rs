@@ -45,7 +45,7 @@ pub fn picker(f: &mut Frame, area: Rect, app: &App) {
         .max()
         .unwrap_or(8) as u16;
     // Inner width must fit the marker, the longest name and the
-    // "(current)" suffix, plus the help line below the list.
+    // "(was)" suffix, plus the help line below the list.
     let width = (longest + 16)
         .max(help.chars().count() as u16 + 4)
         .min(area.width.saturating_sub(2));
@@ -60,7 +60,8 @@ pub fn picker(f: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(rect);
     f.render_widget(Clear, rect);
     f.render_widget(block, rect);
-    let visible = inner.height as usize;
+    // Reserve the bottom row for the help line so it survives cramped areas.
+    let visible = inner.height.saturating_sub(1) as usize;
     let first = selected.saturating_sub(visible.saturating_sub(1));
     let mut lines = Vec::with_capacity(visible);
     for (index, item) in items.iter().enumerate().skip(first).take(visible) {

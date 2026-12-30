@@ -192,7 +192,7 @@ fn print_snapshot(detail: bool, json: bool) -> io::Result<()> {
     print!(
         "{}",
         if json {
-            snapshot::render_json(&app, detail)
+            snapshot::render_json(&app, detail)?
         } else {
             snapshot::render(&app, detail)
         }
@@ -286,6 +286,10 @@ fn is_device_refresh_key(key: &KeyEvent) -> bool {
 /// Return true only for a request to quit. Modal input never falls through to actions.
 fn handle_key(app: &mut App, key: KeyEvent) -> io::Result<bool> {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        // Quitting persists state; an open picker's preview was never committed.
+        if app.picker.is_some() {
+            app.picker_cancel();
+        }
         return Ok(true);
     }
     if app.picker.is_some() {
@@ -422,6 +426,25 @@ mod tests {
     use super::{
         Mode, SampleClock, TICK, is_device_refresh_key, is_quit_key, parse_mode, should_set_no_drop,
     };
+
+    #[test]
+    fn ctrl_c_cancels_an_open_picker_instead_of_persisting_the_preview() {
+        let mut app = crate::app::App::init_without_hardware();
+        let origin = app.theme_name.clone();
+        app.open_picker(crate::app::PickerKind::Theme);
+        app.picker_move(1);
+        assert_ne!(app.theme_name, origin, "preview must apply while moving");
+        let quit = super::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        )
+        .expect("key handled");
+        assert!(quit, "Ctrl+C still quits");
+        assert_eq!(
+            app.theme_name, origin,
+            "Ctrl+C must not persist an uncommitted preview"
+        );
+    }
 
     #[test]
     fn backend_keeps_device_handles_unless_the_user_overrides_it() {
