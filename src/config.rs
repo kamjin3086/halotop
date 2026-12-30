@@ -80,13 +80,14 @@ fn state_path_from(
 }
 
 /// One-time copy of the pre-rename `amdtop` state file so an upgrade keeps
-/// the saved skin, theme and collapse flags.
+/// the saved skin, theme and collapse flags. Only fires while no halotop
+/// state exists yet; a saved halotop state always wins over the legacy file.
 fn migrate_legacy_state(path: &Path) {
     let Some(config_home) = path.parent().and_then(Path::parent) else {
         return;
     };
     let legacy = config_home.join("amdtop/state.json");
-    if !legacy.exists() {
+    if !legacy.exists() || path.exists() {
         return;
     }
     if let Some(parent) = path.parent() {
@@ -141,6 +142,36 @@ mod tests {
     use std::path::Path;
 
     use super::state_path_from;
+
+    #[test]
+    fn legacy_state_migration_never_clobbers_an_existing_halotop_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "halotop-legacy-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(dir.join("halotop")).expect("halotop dir");
+        std::fs::create_dir_all(dir.join("amdtop")).expect("legacy dir");
+        let halotop =
+            r#"{"cpu":false,"gpu":false,"npu":false,"processes":false,"theme":"horizon"}"#;
+        let legacy =
+            r#"{"cpu":false,"gpu":false,"npu":false,"processes":false,"theme":"tokyo-night"}"#;
+        std::fs::write(dir.join("halotop/state.json"), halotop).expect("write state");
+        std::fs::write(dir.join("amdtop/state.json"), legacy).expect("write legacy");
+
+        let path = super::state_path_from(Some(dir.as_path()), None).expect("state path");
+        let state = super::CollapseState::load_from(&path).expect("load state");
+        assert_eq!(
+            state.theme, "horizon",
+            "an existing halotop state must win over the legacy copy"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("amdtop/state.json")).expect("read legacy"),
+            legacy,
+            "the legacy file must stay untouched"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn state_path_prefers_absolute_xdg_config_home() {
@@ -248,7 +279,16 @@ mod tests {
             super::CollapseState::load_from(&path).expect("load state file"),
             state
         );
-        assert!(!path.with_extension("json.tmp").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&directory)
+            .expect("read test directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
 
         std::fs::remove_dir_all(directory).expect("remove test directory");
     }
