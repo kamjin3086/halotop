@@ -48,7 +48,7 @@ impl SkinKind {
     /// Palette suggested when selecting the strategy. `t/T` remain independent.
     pub fn default_theme(self) -> &'static str {
         match self {
-            Self::Classic => "tokyo-night",
+            Self::Classic => "horizon",
             Self::Signal => "violet-alert",
             Self::Compact => "cyan-phosphor",
             Self::Telemetry => "amber-crt",
@@ -134,10 +134,11 @@ mod tests {
     }
 
     /// The four skins with a reference comp must suggest the palette derived
-    /// from that comp; Classic keeps the upstream default until it has a comp.
+    /// from that comp; Classic defaults to the upstream library's horizon
+    /// palette until it gets a comp of its own.
     #[test]
     fn design_backed_skins_default_to_their_reference_palettes() {
-        assert_eq!(SkinKind::Classic.default_theme(), "tokyo-night");
+        assert_eq!(SkinKind::Classic.default_theme(), "horizon");
         assert_eq!(SkinKind::Signal.default_theme(), "violet-alert");
         assert_eq!(SkinKind::Compact.default_theme(), "cyan-phosphor");
         assert_eq!(SkinKind::Telemetry.default_theme(), "amber-crt");

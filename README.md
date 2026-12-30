@@ -248,13 +248,14 @@ Agents: follow the steps in order and ask only where marked.
 Five presentation skins share the same data. `s`/`S` switches the layout
 skin, `t`/`T` applies any embedded theme on top, and the two combine freely:
 every design-backed skin also defaults to the palette sampled from its
-reference design. The committed captures are rendered with
+reference design. In this fork the Classic skin's suggested palette is
+`horizon`; upstream's default there is `tokyo-night`. The committed captures are rendered with
 `JetBrainsMono Nerd Font Mono`; the portable Pillow renderer draws braille
 gauges as sparse terminal-style dots so they stay legible.
 
 ### Classic — stacked dashboard (default)
 
-![classic skin with the tokyo-night theme](docs/screenshots/classic.png)
+![classic skin with the horizon theme](docs/screenshots/classic.png)
 
 ### Compact — two-card band
 

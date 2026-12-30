@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-pub const DEFAULT_THEME: &str = "tokyo-night";
+pub const DEFAULT_THEME: &str = "horizon";
 const THEME_SCHEMA: u32 = 1;
 
 #[derive(Clone, Copy, Debug)]
@@ -738,12 +738,12 @@ stops = [
     #[test]
     fn builtin_themes_include_the_default_without_external_files() {
         let names = Theme::builtin_names();
-        assert_eq!(DEFAULT_THEME, "tokyo-night");
+        assert_eq!(DEFAULT_THEME, "horizon");
         assert!(names.contains(&DEFAULT_THEME));
 
         let theme = Theme::load_from(DEFAULT_THEME, &[]);
-        assert_eq!(theme.main_bg(), Some(Color::Rgb(0x1a, 0x1b, 0x26)));
-        assert_eq!(theme.main_fg(), Color::Rgb(0xcf, 0xc9, 0xc2));
+        assert_eq!(theme.main_bg(), Some(Color::Rgb(0x1c, 0x1e, 0x26)));
+        assert_eq!(theme.main_fg(), Color::Rgb(0xf8, 0xf8, 0xf2));
     }
 
     #[test]
@@ -799,7 +799,7 @@ stops = [
     #[test]
     fn missing_theme_falls_back_to_embedded_default() {
         let theme = Theme::load_from("__halotop_missing_theme__", &[]);
-        assert_eq!(theme.main_fg(), Color::Rgb(0xcf, 0xc9, 0xc2));
+        assert_eq!(theme.main_fg(), Color::Rgb(0xf8, 0xf8, 0xf2));
     }
 
     #[test]
