@@ -101,7 +101,7 @@ fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
         [] => Ok(Mode::Tui),
         [first] => match text(first).as_deref() {
             Some("-h" | "--help") => Ok(Mode::Help),
-            Some("-V" | "--version") => Ok(Mode::Version),
+            Some("-V" | "-v" | "--version") => Ok(Mode::Version),
             Some("--print") => Ok(Mode::Print { detail: false }),
             _ => Err(format!("unknown option: {}", first.to_string_lossy())),
         },
@@ -128,7 +128,7 @@ fn handle_cli() -> io::Result<bool> {
         Mode::Tui => Ok(false),
         Mode::Help => {
             println!(
-                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -V, --version       Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
+                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -v, -V, --version   Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_NAME")
@@ -374,6 +374,8 @@ mod tests {
             Ok(Mode::Print { detail: true })
         );
         assert_eq!(parse_mode(&os(&["-h"])), Ok(Mode::Help));
+        assert_eq!(parse_mode(&os(&["-v"])), Ok(Mode::Version));
+        assert_eq!(parse_mode(&os(&["-V"])), Ok(Mode::Version));
         assert_eq!(parse_mode(&os(&["--version"])), Ok(Mode::Version));
         assert!(parse_mode(&os(&["--detail"])).is_err());
         assert!(parse_mode(&os(&["--print", "x"])).is_err());
