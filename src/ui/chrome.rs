@@ -103,6 +103,7 @@ pub(super) fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         let shortcuts = [
             ("?", "help"),
             ("s", "skin"),
+            ("t", "theme"),
             ("/", "search"),
             ("m/c/g", "RSS/CPU/GTT"),
             ("G", "group"),
@@ -241,5 +242,9 @@ mod tests {
         }
         assert!(colored_keys > 5, "footer keys must use the misc role");
         assert!(dim_labels > 5, "footer labels must use the inactive role");
+        // The skin and theme keys combine freely, so both hints stay visible.
+        let text: String = (0..120u16).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert!(text.contains("skin"), "{text}");
+        assert!(text.contains("theme"), "{text}");
     }
 }
