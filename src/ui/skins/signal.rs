@@ -79,10 +79,7 @@ fn build_alert(input: &AlertInput) -> Alert {
             )
         } else if swap_busy {
             let (i, o) = input.swap_kbps.unwrap_or((0, 0));
-            (
-                "ACTIVE SWAPPING",
-                format!("Swap in {}K/s · out {}K/s", i, o),
-            )
+            ("ACTIVE SWAPPING", format!("Swap in {i}K/s · out {o}K/s"))
         } else if input.avail_pct.is_some_and(|avail| avail < 10.0) {
             (
                 "LOW AVAILABLE MEMORY",

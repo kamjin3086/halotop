@@ -471,7 +471,7 @@ fn gpu_metrics_line(app: &App, a: &libamdgpu_top::app::AppAmdgpuTop) -> Line<'st
     };
     if let Some(gfx) = a.stat.activity.gfx {
         push(Span::styled(
-            format!("GPU {}%", gfx),
+            format!("GPU {gfx}%"),
             Style::default().fg(app.theme.util_color(f64::from(gfx), UtilKind::Gpu)),
         ));
     }

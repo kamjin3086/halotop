@@ -795,7 +795,7 @@ fn npu_line(app: &App) -> Line<'static> {
             .map(|p| p.usage.total_memory)
             .sum::<u64>();
         spans.push(Span::styled(
-            format!("{:.0}%", pct),
+            format!("{pct:.0}%"),
             Style::default()
                 .fg(app.theme.util_color(pct, UtilKind::Npu))
                 .add_modifier(Modifier::BOLD),

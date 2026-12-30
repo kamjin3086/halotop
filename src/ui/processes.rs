@@ -527,7 +527,7 @@ fn fmt_delta_kib(delta: Option<i64>) -> String {
     } else if kib >= KIB_PER_MIB {
         format!("{}M", kib / KIB_PER_MIB)
     } else {
-        format!("{}K", kib)
+        format!("{kib}K")
     };
     format!("{sign}{magnitude}")
 }
