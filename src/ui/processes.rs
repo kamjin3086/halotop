@@ -561,7 +561,7 @@ fn right(text: String) -> Cell<'static> {
 /// Sorting is always descending (biggest first), so a single arrow is enough.
 const SORT_ARROW: &str = "▼";
 
-pub(super) fn fmt_kib(kib: Option<u64>) -> String {
+pub(crate) fn fmt_kib(kib: Option<u64>) -> String {
     const KIB_PER_MIB: u64 = 1 << 10;
     const KIB_PER_GIB: u64 = 1 << 20;
 

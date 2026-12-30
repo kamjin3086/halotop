@@ -20,6 +20,7 @@ mod memory;
 mod proc_groups;
 mod proc_view;
 mod processes;
+mod snapshot;
 mod theme;
 mod ui;
 
@@ -84,36 +85,71 @@ fn should_set_no_drop(current: Option<&std::ffi::OsStr>) -> bool {
     current.is_none()
 }
 
-fn handle_cli() -> io::Result<bool> {
-    let mut args = std::env::args_os().skip(1);
-    let Some(arg) = args.next() else {
-        return Ok(false);
-    };
+/// Command-line entry points: the TUI is the default; `--print` emits a
+/// one-shot plain-text snapshot for scripts and AI agents.
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Tui,
+    Print { detail: bool },
+    Help,
+    Version,
+}
 
-    if args.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "amdtop accepts at most one option",
-        ));
+fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
+    let text = |arg: &std::ffi::OsString| arg.to_str().map(str::to_owned);
+    match args {
+        [] => Ok(Mode::Tui),
+        [first] => match text(first).as_deref() {
+            Some("-h" | "--help") => Ok(Mode::Help),
+            Some("-V" | "--version") => Ok(Mode::Version),
+            Some("--print") => Ok(Mode::Print { detail: false }),
+            _ => Err(format!("unknown option: {}", first.to_string_lossy())),
+        },
+        [first, second] => match (text(first).as_deref(), text(second).as_deref()) {
+            (Some("--print"), Some("--detail")) => Ok(Mode::Print { detail: true }),
+            _ => Err(format!(
+                "unknown option: {} {}",
+                first.to_string_lossy(),
+                second.to_string_lossy()
+            )),
+        },
+        _ => Err("too many options; usage: amdtop [--print [--detail]]".to_string()),
     }
+}
 
-    match arg.to_str() {
-        Some("-h" | "--help") => {
+fn handle_cli() -> io::Result<bool> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mode = parse_mode(&args)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+    match mode {
+        Mode::Tui => Ok(false),
+        Mode::Help => {
             println!(
-                "amdtop {}\n\nUsage: amdtop [OPTIONS]\n\nOptions:\n  -h, --help       Print help\n  -V, --version    Print version",
+                "amdtop {}\n\nUsage: amdtop [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -V, --version       Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
                 env!("CARGO_PKG_VERSION")
             );
             Ok(true)
         }
-        Some("-V" | "--version") => {
+        Mode::Version => {
             println!("amdtop {}", env!("CARGO_PKG_VERSION"));
             Ok(true)
         }
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("unknown option: {}", arg.to_string_lossy()),
-        )),
+        Mode::Print { detail } => {
+            print_snapshot(detail)?;
+            Ok(true)
+        }
     }
+}
+
+/// Sample twice so CPU percent and swap rates have a baseline, then print.
+fn print_snapshot(detail: bool) -> io::Result<()> {
+    configure_backend();
+    let mut app = App::init();
+    app.sample(Duration::from_secs(1));
+    std::thread::sleep(Duration::from_millis(1000));
+    app.sample(Duration::from_millis(1000));
+    print!("{}", snapshot::render(&app, detail));
+    Ok(())
 }
 
 struct TerminalSession {
@@ -307,13 +343,36 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use super::{SampleClock, TICK, is_device_refresh_key, is_quit_key, should_set_no_drop};
+    use super::{
+        Mode, SampleClock, TICK, is_device_refresh_key, is_quit_key, parse_mode, should_set_no_drop,
+    };
 
     #[test]
     fn backend_keeps_device_handles_unless_the_user_overrides_it() {
         assert!(should_set_no_drop(None));
         assert!(!should_set_no_drop(Some("0".as_ref())));
         assert!(!should_set_no_drop(Some("1".as_ref())));
+    }
+
+    #[test]
+    fn cli_modes_cover_tui_print_and_help() {
+        let os = |args: &[&str]| -> Vec<std::ffi::OsString> {
+            args.iter().copied().map(std::ffi::OsString::from).collect()
+        };
+        assert_eq!(parse_mode(&os(&[])), Ok(Mode::Tui));
+        assert_eq!(
+            parse_mode(&os(&["--print"])),
+            Ok(Mode::Print { detail: false })
+        );
+        assert_eq!(
+            parse_mode(&os(&["--print", "--detail"])),
+            Ok(Mode::Print { detail: true })
+        );
+        assert_eq!(parse_mode(&os(&["-h"])), Ok(Mode::Help));
+        assert_eq!(parse_mode(&os(&["--version"])), Ok(Mode::Version));
+        assert!(parse_mode(&os(&["--detail"])).is_err());
+        assert!(parse_mode(&os(&["--print", "x"])).is_err());
+        assert!(parse_mode(&os(&["a", "b", "c"])).is_err());
     }
 
     #[test]

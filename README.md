@@ -69,6 +69,26 @@ rest of amdtop works.
 Upstream keys (`q`/`Ctrl+C`, `Tab`, `Shift+Tab`, `Space`, `t`/`T`, `b`/`B`, and
 the hidden `r` device refresh) are unchanged; only `Esc` became multi-stage.
 
+## One-shot snapshot for scripts
+
+`amdtop --print` samples once (about a second) and prints a compact
+line-oriented `key: value` overview — CPU, memory, tmpfs, swap, GPU, NPU and
+the top processes by combined sum — then exits, which makes it easy for
+scripts and AI agents to read host resource state. `--print --detail` extends
+each of the top 20 processes with PSS, systemd unit and command line.
+
+```text
+amdtop 0.2.6 | 12-30 03:09:29 UTC
+cpu: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S | load 5.11 2.63 2.14 | 6.6% idle 93.4% | 5.09 GHz 81°C 95W
+mem: used 80.0G/124.9G 64% | avail 44.9G | shared 2.2G cache 60.3G dirty 187M
+tmpfs: /tmp 6.0G/62.5G | /dev/shm 257M/62.5G | psi10 0.26%
+swap: 8.0G/8.0G 100% | in 35K/s out 0K/s
+gpu0: Radeon 8060S Graphics | 51% | 67°C 95W | VRAM 387M/512M free 124M | GTT 34.2G/124.0G
+npu: Strix Halo | 0% | clients 0 | mem 0M
+procs top 10 by total:
+  2797192 flash_serve-qwe sum=38.2G rss=38.1G cpu=60.0% gtt=- vram=- swap=106M
+```
+
 ## Install this fork
 
 Do **not** use `cargo install amdtop` — that installs the upstream release

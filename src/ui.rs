@@ -20,7 +20,7 @@ mod detail;
 mod gpu;
 mod kill;
 mod npu;
-mod processes;
+pub(crate) mod processes;
 mod skin;
 mod skins;
 pub use skin::SkinKind;
