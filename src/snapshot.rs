@@ -1,9 +1,10 @@
-//! One-shot plain-text snapshot for scripts and AI agents: `amdtop --print`,
+//! One-shot plain-text snapshot for scripts and AI agents: `halotop --print`,
 //! with `--detail` adding per-process PSS, systemd unit and command lines.
 //!
 //! The layout is deliberately line-oriented `key: value` text so a model can
 //! scan it without terminal control sequences.
 
+use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -312,11 +313,18 @@ fn unix_utc(secs: u64) -> (u64, u64, u64, u64, u64) {
 /// Machine-readable twin of [`render`]: same data with bytes as integers
 /// and `null` for unknown. `schema_version` pins the shape for consumers;
 /// breaking changes bump it (see docs/agent-query.md).
-pub fn render_json(app: &App, detail: bool) -> String {
-    let mut text = serde_json::to_string_pretty(&snapshot_json(app, detail))
-        .unwrap_or_else(|_| "{\"schema_version\": 1}".to_string());
+pub fn render_json(app: &App, detail: bool) -> io::Result<String> {
+    let mut text =
+        serde_json::to_string_pretty(&snapshot_json(app, detail)).map_err(io::Error::other)?;
     text.push('\n');
-    text
+    Ok(text)
+}
+
+/// Temperatures arrive signed from the kernel; a negative reading is a sensor
+/// fault, not a wrap-around candidate. Per the JSON contract, unknown becomes
+/// `null` instead of a huge unsigned number.
+fn non_neg_u32(raw: i64) -> Option<u32> {
+    u32::try_from(raw).ok()
 }
 
 #[derive(Serialize)]
@@ -455,7 +463,7 @@ fn snapshot_json(app: &App, detail: bool) -> SnapshotJson {
             .map(|freq| f64::from(freq) / 1000.0),
         temp_c: sensors
             .and_then(|s| s.tctl)
-            .map(|tctl| (tctl / 1000) as u32),
+            .and_then(|tctl| non_neg_u32(tctl / 1000)),
         power_w: sensors
             .and_then(|s| s.average_power.as_ref())
             .map(|power| power.value),
@@ -534,7 +542,7 @@ fn snapshot_json(app: &App, detail: bool) -> SnapshotJson {
                     .sensors
                     .as_ref()
                     .and_then(|s| s.edge_temp.as_ref())
-                    .map(|temp| temp.current as u32),
+                    .and_then(|temp| non_neg_u32(temp.current)),
                 power_w: a
                     .stat
                     .sensors
@@ -700,7 +708,8 @@ mod tests {
     #[test]
     fn json_snapshot_is_machine_readable_with_byte_units() {
         let value: serde_json::Value =
-            serde_json::from_str(&render_json(&test_app(), false)).expect("valid JSON");
+            serde_json::from_str(&render_json(&test_app(), false).expect("serializes"))
+                .expect("valid JSON");
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["tool"], "halotop");
         assert_eq!(value["mem"]["total_bytes"], 32i64 << 30);
@@ -720,11 +729,20 @@ mod tests {
     }
 
     #[test]
+    fn negative_temperature_readings_map_to_null_instead_of_wrapping() {
+        assert_eq!(super::non_neg_u32(-1), None);
+        assert_eq!(super::non_neg_u32(i64::MIN), None);
+        assert_eq!(super::non_neg_u32(0), Some(0));
+        assert_eq!(super::non_neg_u32(42), Some(42));
+    }
+
+    #[test]
     fn json_detail_adds_per_process_fields() {
         let mut app = test_app();
         app.proc_rows[0].pid = std::process::id() as i32;
         let value: serde_json::Value =
-            serde_json::from_str(&render_json(&app, true)).expect("valid JSON");
+            serde_json::from_str(&render_json(&app, true).expect("serializes"))
+                .expect("valid JSON");
         let detail = &value["processes"][0]["detail"];
         assert!(detail["cmd"].as_str().is_some_and(|cmd| !cmd.is_empty()));
         assert!(detail.get("pss_bytes").is_some());
