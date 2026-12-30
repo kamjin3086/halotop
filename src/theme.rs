@@ -647,8 +647,10 @@ fn theme_dirs_from(xdg_config: Option<&Path>, home: Option<&Path>) -> Vec<PathBu
     directories
 }
 
-/// Minimum WCAG contrast ratio for the dim text role.
-const INACTIVE_MIN_CONTRAST: f64 = 2.5;
+/// Legibility floor for the dim text role. Deliberately below WCAG AA
+/// (4.5:1 normal text, 3:1 large): it keeps dim text discernible without
+/// lifting themes whose inactive color is already readable.
+const INACTIVE_LEGIBILITY_FLOOR: f64 = 2.5;
 
 fn channel_luminance(value: u8) -> f64 {
     let c = value as f64 / 255.0;
@@ -676,10 +678,10 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// Blend `fg` toward `towards` until it reaches `INACTIVE_MIN_CONTRAST`
+/// Blend `fg` toward `towards` until it reaches `INACTIVE_LEGIBILITY_FLOOR`
 /// against `bg`; returns `fg` unchanged when it already qualifies.
 fn lift_contrast_to_legibility(bg: Color, fg: Color, towards: Color) -> Color {
-    if contrast_ratio(bg, fg) >= INACTIVE_MIN_CONTRAST {
+    if contrast_ratio(bg, fg) >= INACTIVE_LEGIBILITY_FLOOR {
         return fg;
     }
     let (Color::Rgb(fr, fg_, fb), Color::Rgb(tr, tg, tb)) = (fg, towards) else {
@@ -692,7 +694,7 @@ fn lift_contrast_to_legibility(bg: Color, fg: Color, towards: Color) -> Color {
             (fg_ as f64 + (tg as f64 - fg_ as f64) * t).round() as u8,
             (fb as f64 + (tb as f64 - fb as f64) * t).round() as u8,
         );
-        if contrast_ratio(bg, mixed) >= INACTIVE_MIN_CONTRAST {
+        if contrast_ratio(bg, mixed) >= INACTIVE_LEGIBILITY_FLOOR {
             return mixed;
         }
     }
@@ -701,7 +703,7 @@ fn lift_contrast_to_legibility(bg: Color, fg: Color, towards: Color) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{INACTIVE_MIN_CONTRAST, contrast_ratio};
+    use super::{INACTIVE_LEGIBILITY_FLOOR, contrast_ratio};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -957,12 +959,12 @@ stops = [
         let horizon = Theme::load_from("horizon", &[]);
         let bg = horizon.main_bg().expect("horizon has a background");
         assert!(
-            contrast_ratio(bg, horizon.inactive_fg) < INACTIVE_MIN_CONTRAST,
+            contrast_ratio(bg, horizon.inactive_fg) < INACTIVE_LEGIBILITY_FLOOR,
             "premise: horizon's raw inactive value is unreadable"
         );
         let lifted = horizon.inactive_fg();
         assert!(
-            contrast_ratio(bg, lifted) >= INACTIVE_MIN_CONTRAST,
+            contrast_ratio(bg, lifted) >= INACTIVE_LEGIBILITY_FLOOR,
             "lifted inactive must be legible, got {lifted:?}"
         );
 
