@@ -88,7 +88,7 @@ swap: 8.0G/8.0G 100% | in 35K/s out 0K/s
 gpu0: Radeon 8060S Graphics | 51% | 67°C 95W | VRAM 387M/512M free 124M | GTT 34.2G/124.0G
 npu: Strix Halo | 0% | clients 0 | mem 0M
 procs top 10 by total:
-  2797192 flash_serve-qwe sum=38.2G rss=38.1G cpu=60.0% gtt=- vram=- swap=106M
+  4242 model-server sum=38.2G rss=38.1G cpu=60.0% gtt=- vram=- swap=106M
 ```
 
 ## Install this fork
