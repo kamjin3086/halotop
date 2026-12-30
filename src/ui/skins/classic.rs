@@ -830,7 +830,7 @@ mod tests {
 
     /// Host-independent app fixture: no GPUs, no NPU, static memory counters.
     fn test_app() -> App {
-        let mut app = App::init();
+        let mut app = App::init_without_hardware();
         app.gpus.clear();
         app.has_npu = false;
         app.npu_info = None;

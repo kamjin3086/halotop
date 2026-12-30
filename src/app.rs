@@ -139,6 +139,18 @@ impl App {
         )
     }
 
+    /// Test-only twin of [`Self::init`] that skips hardware discovery so the
+    /// suite also passes on machines (or CI runners) without an amdgpu device.
+    #[cfg(test)]
+    pub(crate) fn init_without_hardware() -> Self {
+        Self::new(
+            Vec::new(),
+            None,
+            spawn_process_index_thread(Vec::new()),
+            CollapseState::default(),
+        )
+    }
+
     fn new(
         gpus: Vec<GpuDevice>,
         npu_info: Option<NpuInfo>,

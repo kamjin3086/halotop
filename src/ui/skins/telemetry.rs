@@ -854,7 +854,7 @@ mod tests {
     /// Deterministic app for render checks: no GPU or NPU, default theme,
     /// fixed memory sizes and a ramping CPU history so panels draw dots.
     fn fixture() -> crate::app::App {
-        let mut app = crate::app::App::init();
+        let mut app = crate::app::App::init_without_hardware();
         app.gpus.clear();
         app.has_npu = false;
         app.npu_info = None;

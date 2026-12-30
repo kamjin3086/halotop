@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn footer_is_untinted_with_colored_keys_and_dim_labels() {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
-        let mut app = App::init();
+        let mut app = App::init_without_hardware();
         app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
 
         terminal

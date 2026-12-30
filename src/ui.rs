@@ -316,7 +316,7 @@ mod tests {
     /// swap filled but quiet, and one idle plus one busy core when the host
     /// exposes at least one CPU line.
     fn test_app() -> crate::app::App {
-        let mut app = crate::app::App::init();
+        let mut app = crate::app::App::init_without_hardware();
         app.gpus.clear();
         app.has_npu = false;
         app.npu_info = None;
