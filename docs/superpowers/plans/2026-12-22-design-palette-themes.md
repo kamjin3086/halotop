@@ -136,3 +136,6 @@ same tmpfs row (`tmpfs /tmp … · /dev/shm …`), bringing 241 tests green.
 - 设计稿为 1344x756（≈188 列终端）；signal 需 `width >= WIDE_MIN` 才出双栏布局，
   截图验证用宽尺寸。
 - 旧主题若保留（Q2），`t/T` 循环与 fallback（tokyo-night）不变。
+The process table now absorbs spare width with the NAME column so every
+skin reaches the right border of its box (no trailing dead zone); the
+old "modest padding" contract and its tests were replaced by fill tests.

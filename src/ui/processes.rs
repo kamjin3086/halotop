@@ -210,20 +210,11 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
         }
     }
     let mut widths: Vec<u16> = columns.iter().map(|&i| base(i)).collect();
-    let mut free = width.saturating_sub(needed(&columns));
+    // The name column absorbs every spare cell so the table always reaches
+    // the right edge instead of leaving a dead zone behind the last column.
+    let free = width.saturating_sub(needed(&columns));
     if let Some(name) = columns.iter().position(|&i| i == NAME_COLUMN) {
-        let grow = free.min(24);
-        widths[name] += grow;
-        free -= grow;
-    }
-    // Modest padding only on actual numeric columns; never invent a filler.
-    for (slot, &column) in columns.iter().enumerate() {
-        if column == NAME_COLUMN {
-            continue;
-        }
-        let grow = free.min(4);
-        widths[slot] += grow;
-        free -= grow;
+        widths[name] += free;
     }
     TableLayout { columns, widths }
 }
@@ -714,11 +705,12 @@ mod tests {
     }
 
     #[test]
-    fn names_do_not_fill_the_space_before_memory() {
+    fn wide_tables_spread_to_the_full_width() {
         for w in [120, 206, 260] {
             let layout = table_layout(w, None, false);
-            assert!(width_of(&layout, NAME_COLUMN) <= 30);
-            assert!(width_of(&layout, DELTA_COLUMN) <= 30);
+            let total: u16 =
+                layout.widths.iter().sum::<u16>() + (layout.columns.len().saturating_sub(1)) as u16;
+            assert_eq!(total, w, "table must reach the right edge at {w}");
         }
         let layout = table_layout(120, None, true);
         let keys: Vec<_> = layout
@@ -730,16 +722,12 @@ mod tests {
     }
 
     #[test]
-    fn wide_columns_get_modest_padding_not_an_invented_filler_column() {
+    fn wide_tables_grow_the_name_column_and_keep_numeric_columns_tight() {
         for width in [120, 206, 260] {
             let layout = table_layout(width, Some(SortKey::Total), false);
             let total: u16 =
                 layout.widths.iter().sum::<u16>() + (layout.columns.len().saturating_sub(1)) as u16;
-            assert!(total <= width);
-            assert!(width_of(&layout, NAME_COLUMN) <= 30);
-            if width == 120 {
-                assert_eq!(total, width);
-            }
+            assert_eq!(total, width);
             for &index in &layout.columns {
                 if index == NAME_COLUMN {
                     continue;
