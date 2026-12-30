@@ -547,8 +547,14 @@ impl Theme {
     pub fn selected_fg(&self) -> Color {
         self.selected_fg
     }
+    /// Dim text role. Themes whose `inactive` value sits too close to the
+    /// background (horizon shipped `#272e33` on `#1c1e26`) get it blended
+    /// toward the foreground until legible; readable themes are untouched.
     pub fn inactive_fg(&self) -> Color {
-        self.inactive_fg
+        match (self.main_bg, self.inactive_fg) {
+            (Some(bg), fg) => lift_contrast_to_legibility(bg, fg, self.main_fg),
+            (None, fg) => fg,
+        }
     }
     pub fn graph_text(&self) -> Color {
         self.graph_text
@@ -641,8 +647,61 @@ fn theme_dirs_from(xdg_config: Option<&Path>, home: Option<&Path>) -> Vec<PathBu
     directories
 }
 
+/// Minimum WCAG contrast ratio for the dim text role.
+const INACTIVE_MIN_CONTRAST: f64 = 2.5;
+
+fn channel_luminance(value: u8) -> f64 {
+    let c = value as f64 / 255.0;
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn luminance(color: Color) -> f64 {
+    match color {
+        Color::Rgb(r, g, b) => {
+            0.2126 * channel_luminance(r)
+                + 0.7152 * channel_luminance(g)
+                + 0.0722 * channel_luminance(b)
+        }
+        _ => 0.0,
+    }
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Blend `fg` toward `towards` until it reaches `INACTIVE_MIN_CONTRAST`
+/// against `bg`; returns `fg` unchanged when it already qualifies.
+fn lift_contrast_to_legibility(bg: Color, fg: Color, towards: Color) -> Color {
+    if contrast_ratio(bg, fg) >= INACTIVE_MIN_CONTRAST {
+        return fg;
+    }
+    let (Color::Rgb(fr, fg_, fb), Color::Rgb(tr, tg, tb)) = (fg, towards) else {
+        return fg;
+    };
+    for step in 1..=20_u8 {
+        let t = f64::from(step) / 20.0;
+        let mixed = Color::Rgb(
+            (fr as f64 + (tr as f64 - fr as f64) * t).round() as u8,
+            (fg_ as f64 + (tg as f64 - fg_ as f64) * t).round() as u8,
+            (fb as f64 + (tb as f64 - fb as f64) * t).round() as u8,
+        );
+        if contrast_ratio(bg, mixed) >= INACTIVE_MIN_CONTRAST {
+            return mixed;
+        }
+    }
+    towards
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{INACTIVE_MIN_CONTRAST, contrast_ratio};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -889,5 +948,26 @@ stops = [
 
         let relative = theme_dirs_from(Some(Path::new("relative")), Some(Path::new("/home/test")));
         assert_eq!(relative[0], Path::new("/home/test/.config/halotop/themes"));
+    }
+
+    #[test]
+    fn dim_text_is_lifted_to_a_legible_contrast_without_changing_readable_themes() {
+        // Reported: under horizon the tmpfs line and other dim text
+        // (inactive_fg) were nearly invisible against the background.
+        let horizon = Theme::load_from("horizon", &[]);
+        let bg = horizon.main_bg().expect("horizon has a background");
+        assert!(
+            contrast_ratio(bg, horizon.inactive_fg) < INACTIVE_MIN_CONTRAST,
+            "premise: horizon's raw inactive value is unreadable"
+        );
+        let lifted = horizon.inactive_fg();
+        assert!(
+            contrast_ratio(bg, lifted) >= INACTIVE_MIN_CONTRAST,
+            "lifted inactive must be legible, got {lifted:?}"
+        );
+
+        // Themes whose inactive is already legible keep their exact value.
+        let tokyo = Theme::load_from("tokyo-night", &[]);
+        assert_eq!(tokyo.inactive_fg(), Color::Rgb(0x56, 0x5f, 0x89));
     }
 }
