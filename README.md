@@ -174,7 +174,9 @@ installed side by side; `sudo rm /usr/local/bin/halotop` drops the link.
 Five presentation skins share the same data. `s`/`S` switches the layout
 skin, `t`/`T` applies any embedded theme on top, and the two combine freely:
 every design-backed skin also defaults to the palette sampled from its
-reference design.
+reference design. The committed captures are rendered with
+`JetBrainsMono Nerd Font Mono`; the portable Pillow renderer draws braille
+gauges as sparse terminal-style dots so they stay legible.
 
 ### Classic — stacked dashboard (default)
 

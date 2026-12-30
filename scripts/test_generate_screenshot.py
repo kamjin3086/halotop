@@ -1,5 +1,6 @@
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -8,7 +9,10 @@ from scripts.generate_screenshot import (
     canvas_size,
     choose_auto_cores,
     color_to_rgb,
+    load_render_dependencies,
     parse_cpu_cores,
+    render_snapshot,
+    resolve_font,
     write_capture_state,
     xterm_rgb,
 )
@@ -49,6 +53,41 @@ class ScreenshotHelperTests(unittest.TestCase):
 
     def test_canvas_size_includes_cell_grid_and_margin(self):
         self.assertEqual(canvas_size(188, 46, 10, 20, 4), (1888, 928))
+
+    def test_braille_cells_render_as_sparse_terminal_dots(self):
+        # A terminal draws braille as tiny dots, not the font's full-cell
+        # glyph; the portable renderer must do the same or gauges look like
+        # white boxes.
+        _, Image, ImageDraw, ImageFont = load_render_dependencies()
+        normal = resolve_font("DejaVu Sans Mono")
+        args = build_parser().parse_args(["--columns", "1", "--rows", "1"])
+        cell = types.SimpleNamespace(
+            fg=15,
+            bg=0,
+            data="\u28ff",
+            bold=False,
+            reverse=False,
+            underscore=False,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "braille.png"
+            render_snapshot(
+                [[cell]],
+                output,
+                normal,
+                normal,
+                args,
+                Image,
+                ImageDraw,
+                ImageFont,
+            )
+            image = Image.open(output)
+            # Dot centres of a full braille cell light up...
+            for px, py in [(6, 6), (11, 6), (6, 16), (11, 16)]:
+                self.assertEqual(image.getpixel((px, py)), (255, 255, 255), (px, py))
+            # ...while the gaps between dots stay background, unlike the
+            # dense font glyph.
+            self.assertEqual(image.getpixel((9, 12)), (0, 0, 0))
 
     def test_skin_defaults_to_application_default_and_reaches_capture_state(self):
         args = build_parser().parse_args([])

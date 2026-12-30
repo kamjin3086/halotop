@@ -395,6 +395,52 @@ def capture_terminal(
     return snapshot, candidate_elapsed
 
 
+# Braille bit order for the 8 dots of a cell (dot number, column, row).
+BRAILLE_DOTS = (
+    (0x01, 0, 0),
+    (0x02, 0, 1),
+    (0x04, 0, 2),
+    (0x08, 0, 3),
+    (0x10, 1, 0),
+    (0x20, 1, 1),
+    (0x40, 1, 2),
+    (0x80, 1, 3),
+)
+
+
+def draw_braille(
+    draw: Any,
+    left: int,
+    top: int,
+    cell_width: int,
+    cell_height: int,
+    bits: int,
+    fill: tuple[int, int, int],
+) -> None:
+    """Draw braille like a terminal does: tiny dots, never the font glyph.
+
+    Font braille at small cells reads as a dense dot-matrix box; real
+    terminals keep the dots sparse so gauges and histories stay legible.
+    """
+    sub_width = cell_width / 2
+    sub_height = cell_height / 4
+    radius = max(1.0, min(cell_width, cell_height) / 10)
+    for bit, column, row in BRAILLE_DOTS:
+        if not bits & bit:
+            continue
+        center_x = left + (column + 0.5) * sub_width
+        center_y = top + (row + 0.5) * sub_height
+        draw.ellipse(
+            (
+                center_x - radius,
+                center_y - radius,
+                center_x + radius,
+                center_y + radius,
+            ),
+            fill=fill,
+        )
+
+
 def render_snapshot(
     snapshot: Sequence[Sequence[Any]],
     output: Path,
@@ -429,10 +475,24 @@ def render_snapshot(
                 )
             if not cell.data or cell.data == " ":
                 continue
-            font = bold_font if cell.bold else normal_font
-            draw.text(
-                (left, top + args.text_offset_y), cell.data, font=font, fill=foreground
-            )
+            if len(cell.data) == 1 and 0x2800 <= ord(cell.data) <= 0x28FF:
+                draw_braille(
+                    draw,
+                    left,
+                    top,
+                    args.cell_width,
+                    args.cell_height,
+                    ord(cell.data) - 0x2800,
+                    foreground,
+                )
+            else:
+                font = bold_font if cell.bold else normal_font
+                draw.text(
+                    (left, top + args.text_offset_y),
+                    cell.data,
+                    font=font,
+                    fill=foreground,
+                )
             if getattr(cell, "underscore", False):
                 underline_y = top + args.cell_height - 2
                 draw.line(
