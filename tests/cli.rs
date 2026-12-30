@@ -89,6 +89,40 @@ fn missing_amd_gpu_exits_with_the_hardware_code() {
 }
 
 #[test]
+fn print_json_is_machine_readable_and_schema_pinned() {
+    if !amdgpu_present() {
+        eprintln!("skipping: no AMD GPU (vendor 0x1002) on this host");
+        return;
+    }
+    let output = halotop()
+        .arg("--print")
+        .arg("--json")
+        .output()
+        .expect("failed to run halotop --print --json");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be pure JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["tool"], env!("CARGO_PKG_NAME"));
+    assert!(
+        value["mem"]["used_bytes"].is_number(),
+        "bytes stay integers"
+    );
+    assert!(value["cpu"]["load1"].is_number());
+    assert!(value["procs_top"].is_number());
+    let procs = value["processes"].as_array().expect("processes array");
+    assert!(!procs.is_empty());
+    for proc in procs {
+        assert!(proc["pid"].is_number());
+        assert!(proc["rss_bytes"].is_number(), "byte fields stay integers");
+        assert!(
+            proc.get("detail").is_none(),
+            "detail only appears with --detail"
+        );
+    }
+}
+
+#[test]
 fn print_emits_a_compact_snapshot() {
     if !amdgpu_present() {
         eprintln!("skipping: no AMD GPU (vendor 0x1002) on this host");
