@@ -11,8 +11,8 @@
 ![halotop on a Strix Halo APU: the process table sorted by the combined sum with a root-owned model server on top, the expanded NPU client list, and the detail pane open underneath on a desktop process](docs/screenshot-fork.png)
 
 *PROCESSES sorted by `SUM≈` (`RSS + SWAP + VRAM + GTT`) on a Ryzen AI MAX+ 395,
-captured as root. The leader is a root-owned model server: 39.9G resident plus
-**33.4G of GTT** the GPU driver holds on its behalf — invisible to
+captured as root. The leader is a root-owned model server: 40.4G resident plus
+**33.6G of GTT** the GPU driver holds on its behalf — invisible to
 resident-only views. The highlighted row shows the same story for a desktop
 process (622M GTT, 136M VRAM). The expanded NPU panel lists device clients
 with per-context memory, and the `d` detail pane below expands the selected
