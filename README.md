@@ -150,6 +150,33 @@ stock release later, run `cargo install amdtop --force` (and
   **GTT** shows usage / driver limit, not free system RAM. On an APU, check
   **avail** as well before starting another workload.
 
+## Skins
+
+Five presentation skins share the same data. `s`/`S` switches the layout
+skin, `t`/`T` applies any embedded theme on top, and the two combine freely:
+every design-backed skin also defaults to the palette sampled from its
+reference design.
+
+### Classic — stacked dashboard (default)
+
+![classic skin with the tokyo-night theme](docs/screenshots/classic.png)
+
+### Compact — two-card band
+
+![compact skin with the cyan-phosphor theme](docs/screenshots/compact.png)
+
+### Signal — anomaly callout banner
+
+![signal skin with the violet-alert theme](docs/screenshots/signal.png)
+
+### Telemetry — boxed tabs and history charts
+
+![telemetry skin with the amber-crt theme](docs/screenshots/telemetry.png)
+
+### Cards — rounded cards and memory bars
+
+![cards skin with the soft-dusk theme](docs/screenshots/cards.png)
+
 ## Notes and limitations
 
 - The fork tracks upstream `v0.2.6`; `libamdgpu_top` is pinned to `=0.11.5`
