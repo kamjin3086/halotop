@@ -210,11 +210,28 @@ fn table_layout(width: u16, sort: Option<SortKey>, engines: bool) -> TableLayout
         }
     }
     let mut widths: Vec<u16> = columns.iter().map(|&i| base(i)).collect();
-    // The name column absorbs every spare cell so the table always reaches
-    // the right edge instead of leaving a dead zone behind the last column.
     let free = width.saturating_sub(needed(&columns));
-    if let Some(name) = columns.iter().position(|&i| i == NAME_COLUMN) {
-        widths[name] += free;
+    let name = columns.iter().position(|&i| i == NAME_COLUMN);
+    let mut spare = free;
+    if let Some(slot) = name {
+        let grow = spare.min(24);
+        widths[slot] += grow;
+        spare -= grow;
+    }
+    // Numeric columns get breathing room so the right edge never crowds
+    // header glyphs together.
+    for (slot, &column) in columns.iter().enumerate() {
+        if column == NAME_COLUMN || spare == 0 {
+            continue;
+        }
+        let grow = spare.min(6);
+        widths[slot] += grow;
+        spare -= grow;
+    }
+    // Whatever is left goes to the name column so the table always reaches
+    // the right edge instead of leaving a dead zone.
+    if let Some(slot) = name {
+        widths[slot] += spare;
     }
     TableLayout { columns, widths }
 }
@@ -728,12 +745,15 @@ mod tests {
             let total: u16 =
                 layout.widths.iter().sum::<u16>() + (layout.columns.len().saturating_sub(1)) as u16;
             assert_eq!(total, width);
+            // Numeric columns keep breathing room so the right edge never
+            // crowds header glyphs together.
+            assert!(width_of(&layout, RSS_COLUMN) >= 12, "{width}");
             for &index in &layout.columns {
                 if index == NAME_COLUMN {
                     continue;
                 }
                 assert!(
-                    width_of(&layout, index) <= 12,
+                    width_of(&layout, index) <= 14,
                     "{width}: {}",
                     super::COLUMNS[index].header
                 );
