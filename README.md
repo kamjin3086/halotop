@@ -124,13 +124,13 @@ and has a higher floor.
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
-  https://github.com/kamjin3086/halotop/releases/download/v0.3.0/halotop
+  https://github.com/kamjin3086/halotop/releases/download/v0.3.1/halotop
 sudo chmod 755 /usr/local/bin/halotop
 ```
 
 Prebuilt assets never publish automatically: the Release workflow runs only
 when a human dispatches it (Actions tab, or
-`gh workflow run release.yml -f tag=v0.3.0`), and the tag must
+`gh workflow run release.yml -f tag=v0.3.1`), and the tag must
 already exist.
 
 `halotop --check-update` prints the upgrade command for the latest release,
