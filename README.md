@@ -103,13 +103,14 @@ the features above.
 ### Prebuilt binary (x86_64 Linux)
 
 No Rust toolchain or headers needed: the runtime only requires
-`libdrm`/`libdrm_amdgpu`, which every amdgpu machine has. The
-`v0.2.6-halotop.1` asset was built on Fedora 44 and therefore needs a
-Fedora-44-or-newer glibc; CI-built assets (ubuntu-24.04) have a lower floor.
+`libdrm`/`libdrm_amdgpu`, which every amdgpu machine has. Release assets
+are built on CI (ubuntu-24.04), so they need only a glibc from that era or
+newer; the initial `v0.2.6-halotop.1` asset was built locally on Fedora 44
+and has a higher floor.
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
-  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.1/halotop
+  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.2/halotop
 sudo chmod 755 /usr/local/bin/halotop
 ```
 
