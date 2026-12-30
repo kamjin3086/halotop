@@ -86,6 +86,14 @@ each of the top 20 processes with PSS, systemd unit and command line.
 Without root, device attribution for processes you do not own reads `-`/`0`
 (see [Permissions and `sudo`](#permissions-and-sudo)).
 
+**Machine-readable output**: `--print --json` emits the same data as JSON
+with a pinned `schema_version`, bytes as integers and `null` for unknowns;
+the plain-text layout is not a contract. Exit codes: `0` success, `2` no AMD
+GPU, `3` bad usage, `1` internal error. The full query contract (schema,
+reading rules, root policy, examples) lives in
+[docs/agent-query.md](docs/agent-query.md), and an installable agent skill
+ships in `skills/halotop/`.
+
 ```text
 halotop 0.2.6 | 12-30 03:09:29 UTC
 cpu: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S | load 5.11 2.63 2.14 | 6.6% idle 93.4% | 5.09 GHz 81°C 95W
