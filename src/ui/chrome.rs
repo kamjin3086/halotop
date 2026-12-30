@@ -38,7 +38,11 @@ pub fn picker(f: &mut Frame, area: Rect, app: &App) {
         .map(|item| item.chars().count())
         .max()
         .unwrap_or(8) as u16;
-    let width = (longest + 12).min(area.width.saturating_sub(2));
+    // Inner width must fit the marker, the longest name and the
+    // "(current)" suffix, plus the help line below the list.
+    let width = (longest + 16)
+        .max(help.chars().count() as u16 + 4)
+        .min(area.width.saturating_sub(2));
     let height = (items.len() as u16 + 3).min(area.height.saturating_sub(2));
     let rect = Rect::new(
         (area.width - width) / 2,
