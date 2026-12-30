@@ -51,8 +51,25 @@ fn unknown_options_fail_without_initializing_the_tui() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option: --not-an-option"));
 }
 
+/// `--print` probes the AMD GPU stack and the binary exits with an error on
+/// hosts without amdgpu by design, so the snapshot test only runs where a GPU
+/// exists; CI runners and other driver-less machines skip it.
+fn amdgpu_present() -> bool {
+    let Ok(cards) = std::fs::read_dir("/sys/class/drm") else {
+        return false;
+    };
+    cards
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("device/vendor")).ok())
+        .any(|vendor| vendor.trim() == "0x1002")
+}
+
 #[test]
 fn print_emits_a_compact_snapshot() {
+    if !amdgpu_present() {
+        eprintln!("skipping: no AMD GPU (vendor 0x1002) on this host");
+        return;
+    }
     let output = halotop()
         .arg("--print")
         .output()
