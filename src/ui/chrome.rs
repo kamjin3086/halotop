@@ -12,11 +12,15 @@ use crate::ui::SkinKind;
 /// arrow keys, applies on Enter and leaves state untouched on Esc.
 pub fn picker(f: &mut Frame, area: Rect, app: &App) {
     let (title, items, selected, current) = match app.picker {
+        // The suffix marks the entry the picker opened on, while the arrow
+        // marks the highlighted entry whose palette is previewed live.
         Some(PickerKind::Theme) => (
             " themes ",
             app.themes.clone(),
             app.picker_sel,
-            app.theme_name.clone(),
+            app.picker_origin_entry()
+                .map(|(name, _)| name.to_string())
+                .unwrap_or_else(|| app.theme_name.clone()),
         ),
         Some(PickerKind::Skin) => (
             " skins ",
@@ -25,14 +29,16 @@ pub fn picker(f: &mut Frame, area: Rect, app: &App) {
                 .map(|skin| skin.label().to_string())
                 .collect::<Vec<_>>(),
             app.picker_sel,
-            app.skin.label().to_string(),
+            app.picker_origin_entry()
+                .map(|(_, skin)| skin.label().to_string())
+                .unwrap_or_else(|| app.skin.label().to_string()),
         ),
         None => return,
     };
     if items.is_empty() || area.width < 16 || area.height < 6 {
         return;
     }
-    let help = "↑/↓ move · enter select · esc cancel";
+    let help = "↑/↓ move · live preview · enter select · esc cancel";
     let longest = items
         .iter()
         .map(|item| item.chars().count())
@@ -59,7 +65,7 @@ pub fn picker(f: &mut Frame, area: Rect, app: &App) {
     let mut lines = Vec::with_capacity(visible);
     for (index, item) in items.iter().enumerate().skip(first).take(visible) {
         let marker = if index == selected { "▸ " } else { "  " };
-        let suffix = if *item == current { "  (current)" } else { "" };
+        let suffix = if *item == current { "  (was)" } else { "" };
         let text = format!("{marker}{item}{suffix}");
         let style = if index == selected {
             Style::default()

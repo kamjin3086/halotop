@@ -101,6 +101,8 @@ pub struct App {
     pub picker: Option<PickerKind>,
     /// Highlighted row inside the picker overlay.
     pub picker_sel: usize,
+    /// Theme/skin pair saved when the picker opened; cancelling restores it.
+    picker_origin: Option<(String, SkinKind)>,
     /// `Some` while the detail pane under the table is open.
     pub proc_detail: Option<ProcDetail>,
     /// Transient result of the last action (SIGTERM sent, refusal, …).
@@ -197,6 +199,7 @@ impl App {
             kill_prompt: None,
             picker: None,
             picker_sel: 0,
+            picker_origin: None,
             proc_detail: None,
             notice: None,
             collapse,
@@ -256,6 +259,9 @@ impl App {
 
     /// Open the S/T picker overlay on the currently selected entry.
     pub fn open_picker(&mut self, kind: PickerKind) {
+        if self.picker.is_none() {
+            self.picker_origin = Some((self.theme_name.clone(), self.skin));
+        }
         self.picker_sel = match kind {
             PickerKind::Theme => self
                 .themes
@@ -282,34 +288,57 @@ impl App {
         }
         let len = len as isize;
         self.picker_sel = (self.picker_sel as isize + delta).rem_euclid(len) as usize;
+        self.preview_picker();
     }
 
-    /// Apply the highlighted picker entry and persist it; cancelling never
-    /// writes state, so Esc leaves theme and skin untouched.
-    pub fn picker_confirm(&mut self) -> std::io::Result<()> {
+    /// Render the highlighted entry immediately so the picker doubles as a
+    /// live preview; only [`Self::picker_confirm`] persists the result.
+    fn preview_picker(&mut self) {
         match self.picker {
             Some(PickerKind::Theme) => {
                 if let Some(name) = self.themes.get(self.picker_sel).cloned() {
                     self.theme_name = name.clone();
                     self.theme = Theme::load(&name);
-                    self.collapse.theme = name;
-                    self.save_state()?;
                 }
             }
             Some(PickerKind::Skin) => {
                 if let Some(&skin) = SkinKind::ALL.get(self.picker_sel) {
                     self.apply_skin(skin);
-                    self.save_state()?;
                 }
             }
             None => {}
         }
+    }
+
+    /// Commit the previewed picker entry and persist it.
+    pub fn picker_confirm(&mut self) -> std::io::Result<()> {
+        if self.picker.is_some() {
+            self.collapse.theme = self.theme_name.clone();
+            self.save_state()?;
+        }
         self.picker = None;
+        self.picker_origin = None;
         Ok(())
     }
 
+    /// Close the picker without writing state: theme and skin return to the
+    /// pair that was active when it opened.
     pub fn picker_cancel(&mut self) {
+        if let Some((name, skin)) = self.picker_origin.take() {
+            self.theme_name = name.clone();
+            self.skin = skin;
+            self.theme = Theme::load(&self.theme_name);
+            self.collapse.theme = name;
+            self.collapse.skin = self.skin.id().to_string();
+        }
         self.picker = None;
+    }
+
+    /// Theme/skin pair active when the picker opened; `None` while closed.
+    pub fn picker_origin_entry(&self) -> Option<(&str, SkinKind)> {
+        self.picker_origin
+            .as_ref()
+            .map(|(name, skin)| (name.as_str(), *skin))
     }
 
     /// Cycle presentation strategies without changing collection or input state.
@@ -1592,6 +1621,35 @@ mod tests {
         app.picker_move(1);
         app.picker_cancel();
         assert_eq!(app.picker, None);
+        assert_eq!(app.skin, crate::ui::SkinKind::Classic);
+    }
+
+    #[test]
+    fn theme_picker_previews_on_move_and_cancel_restores_the_previous_theme() {
+        let mut app = super::App::init_without_hardware();
+        let name_before = app.theme_name.clone();
+        let bg_before = app.theme.main_bg();
+        app.open_picker(super::PickerKind::Theme);
+        app.picker_move(1);
+        let preview = app.themes[app.picker_sel].clone();
+        assert_eq!(app.theme_name, preview, "move must preview live");
+        assert_eq!(
+            app.theme.main_bg(),
+            crate::theme::Theme::load(&preview).main_bg()
+        );
+        app.picker_cancel();
+        assert_eq!(app.theme_name, name_before);
+        assert_eq!(app.theme.main_bg(), bg_before);
+    }
+
+    #[test]
+    fn skin_picker_previews_on_move_and_cancel_restores_the_previous_skin() {
+        let mut app = super::App::init_without_hardware();
+        app.open_picker(super::PickerKind::Skin);
+        app.picker_move(1);
+        let preview = crate::ui::SkinKind::ALL[app.picker_sel];
+        assert_eq!(app.skin, preview, "move must preview live");
+        app.picker_cancel();
         assert_eq!(app.skin, crate::ui::SkinKind::Classic);
     }
 
