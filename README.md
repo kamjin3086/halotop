@@ -95,12 +95,17 @@ procs top 10 by total:
 
 ## Install this fork
 
-Do **not** use `cargo install amdtop` — that installs the upstream release
-without any of the above.
+Two supported methods: a prebuilt binary (x86_64 Linux, no build toolchain)
+or building from source (any architecture). Do **not** run
+`cargo install amdtop` — that installs the *upstream* release without any of
+the features above.
 
-**Prebuilt binary** (x86_64 Linux; no Rust toolchain or headers needed — the
-runtime only needs `libdrm`/`libdrm_amdgpu`, which every amdgpu machine has;
-built on Fedora 44, so it needs a Fedora-44-or-newer glibc):
+### Prebuilt binary (x86_64 Linux)
+
+No Rust toolchain or headers needed: the runtime only requires
+`libdrm`/`libdrm_amdgpu`, which every amdgpu machine has. The
+`v0.2.6-halotop.1` asset was built on Fedora 44 and therefore needs a
+Fedora-44-or-newer glibc; CI-built assets (ubuntu-24.04) have a lower floor.
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
@@ -113,7 +118,7 @@ when a human dispatches it (Actions tab, or
 `gh workflow run release.yml -f tag=v0.2.6-halotop.2`), and the tag must
 already exist.
 
-Or build from source (any architecture, any glibc):
+### Build from source (any architecture, any glibc)
 
 ```sh
 git clone https://github.com/kamjin3086/halotop.git
@@ -167,6 +172,54 @@ kernel driver.
 
 The fork installs as `halotop`, so upstream `amdtop` (crates.io/AUR) stays
 installed side by side; `sudo rm /usr/local/bin/halotop` drops the link.
+
+### Updating
+
+Yes — updating means overwriting the binary. The single binary *is* the
+install; everything else (sort order, skin, theme, collapse flags) lives in
+`~/.config/halotop` and must survive updates untouched.
+
+- **Prebuilt**: download to a temp file, then replace atomically. Never stream
+  `curl` straight onto the live binary — an interrupted download would leave a
+  truncated executable.
+
+  ```sh
+  curl -fsSL -o /tmp/halotop.new \
+    https://github.com/kamjin3086/halotop/releases/download/<tag>/halotop
+  chmod 755 /tmp/halotop.new
+  sudo install -m755 /tmp/halotop.new /usr/local/bin/halotop  # or mv into ~/.local/bin
+  halotop --version
+  ```
+
+- **Source**: re-run `./install.sh` (or `cargo install --path . --force`).
+  The `/usr/local/bin` symlink keeps `sudo halotop` working across updates.
+
+- **State**: the fork migrates upstream `amdtop` state once on first run; the
+  `state.json` schema is stable between halotop releases, so updates need no
+  migration step.
+
+### Installing with an AI agent
+
+If an agent performs the install, this runbook keeps it smooth and clean.
+Agents: follow the steps in order and ask only where marked.
+
+1. Detect before writing: `uname -m` (x86_64 enables the prebuilt path), and
+   `ls /sys/class/drm/ | grep -q card` for an AMD GPU — without `amdgpu` the
+   binary installs but cannot run.
+2. On x86_64 prefer the newest prebuilt release (resolve the tag via
+   `gh release view --repo kamjin3086/halotop` or the GitHub API) and download
+   its `halotop` asset.
+3. Prefer a user-level target: `~/.local/bin/halotop` when it is on `PATH`.
+   Use `/usr/local/bin` with `sudo` only when the user already uses sudo or
+   asks for a system-wide install — ask once.
+4. Verify, do not assume: `halotop --version` must print the new version.
+   Optional smoke test: `halotop --print` (samples for ~1 s and exits; on
+   non-AMD hardware it errors — that is a hardware limit, not a failed
+   install).
+5. Never touch `~/.config/halotop`, never run `cargo install amdtop`, and
+   never `sudo` beyond placing the binary.
+6. Updating later is the same runbook with a newer tag: overwrite the binary,
+   keep the config directory.
 
 ## Reading the dashboard
 
