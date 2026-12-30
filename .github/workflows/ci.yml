@@ -35,6 +35,22 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+      - name: Check final newlines
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.rs | *.md | *.toml | *.yml | *.yaml | *.py | *.sh) ;;
+              *) continue ;;
+            esac
+            [ -s "$file" ] || continue
+            if [ -n "$(tail -c1 "$file")" ]; then
+              echo "::error file=${file}::missing final newline"
+              status=1
+            fi
+          done < <(git ls-files -z)
+          exit "$status"
+
       - name: Run Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
