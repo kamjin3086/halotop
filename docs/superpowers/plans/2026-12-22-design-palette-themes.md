@@ -126,7 +126,8 @@ signal MEM card gained PSI10 + swap rates and the collapsed NPU card title
 carries pct/clients/memory; cards gained dirty + /dev/shm + VRAM free and the
 process table now carries SUM (renamed from MEM), ΔRSS60, GTT, VRAM, SWAP
 with the bar clamped so names stay readable. 240 tests green; captures
-re-verified at 188x46.
+re-verified at 188x46. A follow-up gave the classic (default) CPU box the
+same tmpfs row (`tmpfs /tmp … · /dev/shm …`), bringing 241 tests green.
 
 ## 约束与风险
 

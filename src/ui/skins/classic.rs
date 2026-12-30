@@ -17,8 +17,8 @@ use crate::gauge::{Bar, Kind};
 use crate::theme::{SectionBox, UtilKind};
 use crate::ui::{gpu, npu, processes, render_bar, section_block};
 
-/// CPU box rows: two borders plus gauge, sensors, RAM and swap.
-const CPU_ROWS: u16 = 6;
+/// CPU box rows: two borders plus gauge, sensors, RAM, swap and tmpfs.
+const CPU_ROWS: u16 = 7;
 const CPU_FOLDED_ROWS: u16 = 3;
 /// Detail rows the shared GPU drawer expands into, per device.
 const GPU_EXTRA_ROWS: u16 = 6;
@@ -255,6 +255,7 @@ fn draw_cpu(f: &mut Frame, stack: ClassicStack, app: &App) {
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
+            Constraint::Length(1),
             Constraint::Length(stack.grid_rows),
         ])
         .split(inner);
@@ -340,7 +341,31 @@ fn draw_cpu(f: &mut Frame, stack: ClassicStack, app: &App) {
         ),
         rows[3],
     );
-    draw_classic_core_grid(f, rows[4], app);
+    // tmpfs mounts keep their totals distinct from the RAM gauge.
+    let mount = |usage: Option<(u64, u64)>| {
+        usage.map_or_else(
+            || "-".to_owned(),
+            |(used, total)| {
+                format!(
+                    "{}/{}",
+                    processes::fmt_kib(Some(used)),
+                    processes::fmt_kib(Some(total))
+                )
+            },
+        )
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            format!(
+                " tmpfs /tmp {} · /dev/shm {}",
+                mount(app.mem.activity.tmp),
+                mount(app.mem.activity.shm),
+            ),
+            Style::default().fg(app.theme.inactive_fg()),
+        ))),
+        rows[4],
+    );
+    draw_classic_core_grid(f, rows[5], app);
 }
 
 /// Classic core grid geometry: column-major, at most eight rows per column,
@@ -951,6 +976,22 @@ mod tests {
         assert!(row(23).contains("help"), "{}", row(23));
     }
 
+    /// The classic CPU box must surface tmpfs mounts the way every other
+    /// skin does: /tmp and /dev/shm with their usage totals.
+    #[test]
+    fn cpu_box_reports_tmpfs_mounts() {
+        let mut app = test_app();
+        app.mem.activity.tmp = Some((6 << 30, 64 << 30));
+        app.mem.activity.shm = Some((256 << 20, 64 << 30));
+        let buffer = render(&mut app, 206, 56);
+        let text = (0..56u16)
+            .map(|y| row_at(&buffer, 206, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("tmpfs /tmp"), "{text}");
+        assert!(text.contains("/dev/shm"), "{text}");
+    }
+
     #[test]
     fn render_covers_wide_terminals_with_the_classic_chrome() {
         for (width, height) in [(120u16, 32u16), (206, 56)] {
@@ -1007,15 +1048,15 @@ mod tests {
         app.cpu.cores.clear();
         let buffer = render(&mut app, 120, 32);
         let row = |y: u16| row_at(&buffer, 120, y);
-        // At 120x32 the NPU box occupies rows 10..17 with the full budget.
-        assert!(row(10).contains("NPU"), "{}", row(10));
-        assert!(row(11).contains("Strix"), "{}", row(11));
-        assert!(row(18).contains("PROCESSES"), "{}", row(18));
+        // At 120x32 the NPU box occupies rows 11..18 with the full budget.
+        assert!(row(11).contains("NPU"), "{}", row(11));
+        assert!(row(12).contains("Strix"), "{}", row(12));
+        assert!(row(19).contains("PROCESSES"), "{}", row(19));
         // The table header shows with live rows; an empty host shows its note.
         assert!(
-            row(19).contains("PID") || row(19).contains("no processes"),
+            row(20).contains("PID") || row(20).contains("no processes"),
             "{}",
-            row(19)
+            row(20)
         );
         assert!(row(31).contains("skin"), "{}", row(31));
     }
@@ -1026,8 +1067,8 @@ mod tests {
         app.cpu.cores.clear();
         let buffer = render(&mut app, 120, 32);
         let row = |y: u16| row_at(&buffer, 120, y);
-        assert!(row(7).contains("GPU"), "{}", row(7));
-        assert!(row(8).contains("No GPU detected"), "{}", row(8));
+        assert!(row(8).contains("GPU"), "{}", row(8));
+        assert!(row(9).contains("No GPU detected"), "{}", row(9));
     }
 
     #[test]
