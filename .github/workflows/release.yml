@@ -1,0 +1,65 @@
+name: Release
+
+# Explicit publish only: nothing here runs on push or tag. A release happens
+# when a human dispatches this workflow (Actions tab or
+# `gh workflow run release.yml -f tag=v...`); the tag must already exist.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.2.6-halotop.2"
+        required: true
+        type: string
+      draft:
+        description: "Create the release as draft instead of publishing"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build x86_64 Linux binary and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.88.0
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Verify the tag exists on the remote
+        run: git ls-remote --exit-code --tags origin "${{ inputs.tag }}"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdrm-dev
+
+      - name: Build the release binary
+        run: cargo build --release
+
+      - name: Publish the release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" target/release/halotop --clobber
+          elif [ "$DRAFT" = "true" ]; then
+            gh release create "$TAG" target/release/halotop \
+              --draft --notes "Prebuilt x86_64 Linux binary for $TAG. See the README for install and feature details."
+          else
+            gh release create "$TAG" target/release/halotop \
+              --notes "Prebuilt x86_64 Linux binary for $TAG. See the README for install and feature details."
+          fi

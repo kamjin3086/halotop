@@ -108,6 +108,11 @@ sudo curl -fsSL -o /usr/local/bin/halotop \
 sudo chmod 755 /usr/local/bin/halotop
 ```
 
+Prebuilt assets never publish automatically: the Release workflow runs only
+when a human dispatches it (Actions tab, or
+`gh workflow run release.yml -f tag=v0.2.6-halotop.2`), and the tag must
+already exist.
+
 Or build from source (any architecture, any glibc):
 
 ```sh
