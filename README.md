@@ -98,6 +98,18 @@ procs top 10 by total:
 Do **not** use `cargo install amdtop` — that installs the upstream release
 without any of the above.
 
+**Prebuilt binary** (x86_64 Linux; no Rust toolchain or headers needed — the
+runtime only needs `libdrm`/`libdrm_amdgpu`, which every amdgpu machine has;
+built on Fedora 44, so it needs a Fedora-44-or-newer glibc):
+
+```sh
+sudo curl -fsSL -o /usr/local/bin/halotop \
+  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.1/halotop-x86_64-linux
+sudo chmod 755 /usr/local/bin/halotop
+```
+
+Or build from source (any architecture, any glibc):
+
 ```sh
 git clone https://github.com/kamjin3086/halotop.git
 cd halotop
