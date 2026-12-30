@@ -74,8 +74,8 @@ rest of amdtop works.
 | `j` `k`, `PgUp` `PgDn`, `Home` `End` | Scroll the process list |
 
 Upstream keys (`q`/`Ctrl+C`, `Tab`, `Shift+Tab`, `Space`, `b`/`B`, and
-the hidden `r` device refresh) are unchanged; `t`/`T` keep cycling but `T`
-also opens the theme picker, and `Esc` became multi-stage.
+the hidden `r` device refresh) are unchanged; `t` keeps cycling, `T` opens
+the theme picker, and `Esc` became multi-stage.
 
 ## One-shot snapshot for scripts
 

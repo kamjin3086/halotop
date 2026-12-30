@@ -318,6 +318,19 @@ mod tests {
     /// Deterministic app for render checks: no GPU or NPU, default theme,
     /// swap filled but quiet, and one idle plus one busy core when the host
     /// exposes at least one CPU line.
+    /// Draw with the theme picker open and return one string per rendered row.
+    fn picker_row_texts(width: u16, height: u16) -> Vec<String> {
+        let mut app = test_app();
+        app.open_picker(crate::app::PickerKind::Theme);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        (0..buf.area().height)
+            .map(|y| row_text(buf, width, y))
+            .collect()
+    }
+
     fn test_app() -> crate::app::App {
         let mut app = crate::app::App::init_without_hardware();
         app.gpus.clear();
@@ -487,34 +500,29 @@ mod tests {
 
     #[test]
     fn picker_box_width_fits_the_longest_theme_name() {
-        let mut app = test_app();
-        app.open_picker(crate::app::PickerKind::Theme);
-        let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
-        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let width = buf.area().width;
-        let longest = app
-            .themes
-            .iter()
-            .map(|name| name.as_str())
-            .max_by_key(|name| name.chars().count())
-            .expect("at least one theme name");
+        let longest = {
+            let mut app = test_app();
+            app.themes
+                .iter()
+                .map(|name| name.as_str())
+                .max_by_key(|name| name.chars().count())
+                .expect("at least one theme name")
+                .to_string()
+        };
         assert!(
-            find_row(buf, width, longest).is_some(),
+            picker_row_texts(200, 40)
+                .iter()
+                .any(|row| row.contains(&longest)),
             "longest name {longest:?} must render without truncation"
         );
     }
 
     #[test]
     fn picker_help_line_stays_visible_when_the_list_outgrows_the_area() {
-        let mut app = test_app();
-        app.open_picker(crate::app::PickerKind::Theme);
-        let mut terminal = Terminal::new(TestBackend::new(120, 10)).unwrap();
-        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let width = buf.area().width;
         assert!(
-            find_row(buf, width, "esc cancel").is_some(),
+            picker_row_texts(120, 10)
+                .iter()
+                .any(|row| row.contains("esc cancel")),
             "help line must survive areas shorter than the list"
         );
     }
