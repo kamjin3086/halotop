@@ -60,7 +60,8 @@ rest of amdtop works.
 | `f` | Pin the current target or release it to return to live ranking. Moving the cursor also follows the selected target. |
 | `e` | Toggle per-engine counters where space permits |
 | `p` | Pause or resume sampling, keeping navigation available |
-| `s` / `S` | Cycle presentation skin forward/backward; chooses the skin palette, then `t/T` can override it |
+| `s` / `S` | `s` cycles the presentation skin; `S` opens the skin picker (arrows + Enter). A skin brings its palette; `t`/`T` can override it |
+| `t` / `T` | `t` cycles the embedded theme; `T` opens the theme picker. Enter applies and persists, Esc changes nothing |
 | `?` | Toggle keyboard help |
 | `Esc` | Dismiss the active dialog, search or details; clear filter, follow and sort one layer at a time, then quit |
 | `d` | Show / hide the detail pane for the selected process |

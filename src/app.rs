@@ -67,6 +67,13 @@ impl GpuDevice {
     }
 }
 
+/// Overlay opened by `S`/`T` to pick a skin or theme by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerKind {
+    Theme,
+    Skin,
+}
+
 pub struct App {
     pub gpus: Vec<GpuDevice>,
     pub cpu: CpuSampler,
@@ -90,6 +97,10 @@ pub struct App {
     pub help: bool,
     /// Non-empty while the "stop process?" confirmation is on screen.
     pub kill_prompt: Option<KillTarget>,
+    /// `Some` while the S/T picker overlay is open.
+    pub picker: Option<PickerKind>,
+    /// Highlighted row inside the picker overlay.
+    pub picker_sel: usize,
     /// `Some` while the detail pane under the table is open.
     pub proc_detail: Option<ProcDetail>,
     /// Transient result of the last action (SIGTERM sent, refusal, …).
@@ -184,6 +195,8 @@ impl App {
             paused: false,
             help: false,
             kill_prompt: None,
+            picker: None,
+            picker_sel: 0,
             proc_detail: None,
             notice: None,
             collapse,
@@ -239,6 +252,64 @@ impl App {
         self.npu_info = npu_info;
         self.has_npu = self.npu_info.is_some();
         let _ = self.process_index_sender.send(process_device_paths);
+    }
+
+    /// Open the S/T picker overlay on the currently selected entry.
+    pub fn open_picker(&mut self, kind: PickerKind) {
+        self.picker_sel = match kind {
+            PickerKind::Theme => self
+                .themes
+                .iter()
+                .position(|t| t == &self.theme_name)
+                .unwrap_or(0),
+            PickerKind::Skin => SkinKind::ALL
+                .iter()
+                .position(|skin| *skin == self.skin)
+                .unwrap_or(0),
+        };
+        self.picker = Some(kind);
+    }
+
+    /// Move the picker highlight with wrap-around at both ends.
+    pub fn picker_move(&mut self, delta: isize) {
+        let len = match self.picker {
+            Some(PickerKind::Theme) => self.themes.len(),
+            Some(PickerKind::Skin) => SkinKind::ALL.len(),
+            None => return,
+        };
+        if len == 0 {
+            return;
+        }
+        let len = len as isize;
+        self.picker_sel = (self.picker_sel as isize + delta).rem_euclid(len) as usize;
+    }
+
+    /// Apply the highlighted picker entry and persist it; cancelling never
+    /// writes state, so Esc leaves theme and skin untouched.
+    pub fn picker_confirm(&mut self) -> std::io::Result<()> {
+        match self.picker {
+            Some(PickerKind::Theme) => {
+                if let Some(name) = self.themes.get(self.picker_sel).cloned() {
+                    self.theme_name = name.clone();
+                    self.theme = Theme::load(&name);
+                    self.collapse.theme = name;
+                    self.save_state()?;
+                }
+            }
+            Some(PickerKind::Skin) => {
+                if let Some(&skin) = SkinKind::ALL.get(self.picker_sel) {
+                    self.apply_skin(skin);
+                    self.save_state()?;
+                }
+            }
+            None => {}
+        }
+        self.picker = None;
+        Ok(())
+    }
+
+    pub fn picker_cancel(&mut self) {
+        self.picker = None;
     }
 
     /// Cycle presentation strategies without changing collection or input state.
@@ -1482,5 +1553,61 @@ mod tests {
         assert_eq!(super::unattributed_gpu_bytes(10 << 30, 4 << 20), 6 << 30);
         // fdinfo may slightly exceed the device counter (shared accounting)
         assert_eq!(super::unattributed_gpu_bytes(1 << 30, 2 << 20), 0);
+    }
+
+    #[test]
+    fn theme_picker_opens_on_the_current_theme_and_confirms_by_selection() {
+        let mut app = super::App::init_without_hardware();
+        let current = app
+            .themes
+            .iter()
+            .position(|t| t == &app.theme_name)
+            .unwrap();
+        app.open_picker(super::PickerKind::Theme);
+        assert_eq!(app.picker, Some(super::PickerKind::Theme));
+        assert_eq!(app.picker_sel, current);
+        app.picker_move(1);
+        app.picker_confirm().unwrap();
+        assert_eq!(app.picker, None);
+        let expected = app.themes[(current + 1) % app.themes.len()].clone();
+        assert_eq!(app.theme_name, expected);
+        assert_eq!(app.collapse.theme, expected);
+        assert_eq!(
+            app.theme.main_bg(),
+            crate::theme::Theme::load(&expected).main_bg()
+        );
+    }
+
+    #[test]
+    fn picker_cancel_keeps_theme_and_skin_untouched() {
+        let mut app = super::App::init_without_hardware();
+        let theme_before = app.theme_name.clone();
+        app.open_picker(super::PickerKind::Theme);
+        app.picker_move(3);
+        app.picker_cancel();
+        assert_eq!(app.picker, None);
+        assert_eq!(app.theme_name, theme_before);
+
+        app.open_picker(super::PickerKind::Skin);
+        app.picker_move(1);
+        app.picker_cancel();
+        assert_eq!(app.picker, None);
+        assert_eq!(app.skin, crate::ui::SkinKind::Classic);
+    }
+
+    #[test]
+    fn skin_picker_confirms_the_selected_skin() {
+        let mut app = super::App::init_without_hardware();
+        let idx = crate::ui::SkinKind::ALL
+            .iter()
+            .position(|skin| *skin == app.skin)
+            .unwrap();
+        app.open_picker(super::PickerKind::Skin);
+        assert_eq!(app.picker_sel, idx);
+        app.picker_move(1);
+        app.picker_confirm().unwrap();
+        let expected = crate::ui::SkinKind::ALL[(idx + 1) % crate::ui::SkinKind::ALL.len()];
+        assert_eq!(app.skin, expected);
+        assert_eq!(app.collapse.skin, expected.id().to_string());
     }
 }

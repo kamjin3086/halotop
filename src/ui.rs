@@ -40,6 +40,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if let Some(target) = app.kill_prompt.clone() {
         kill::draw(f, area, app, &target);
     }
+    if app.picker.is_some() {
+        chrome::picker(f, area, app);
+    }
 }
 
 /// Rows the process table keeps whenever the terminal can spare them.
@@ -480,5 +483,32 @@ mod tests {
     fn collapse_indicator_matches_disclosure_conventions() {
         assert_eq!(collapse_indicator(true), "▸");
         assert_eq!(collapse_indicator(false), "▾");
+    }
+
+    #[test]
+    fn theme_picker_overlay_marks_the_current_theme_and_lists_every_name() {
+        let mut app = test_app();
+        app.open_picker(crate::app::PickerKind::Theme);
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        let title = find_row(buf, width, "themes").expect("picker title");
+        assert!(find_row(buf, width, "▸").is_some(), "selected marker");
+        let marker_row = (0..buf.area().height)
+            .find(|y| row_text(buf, width, *y).contains('▸'))
+            .expect("marker row");
+        assert!(
+            row_text(buf, width, marker_row).contains(app.theme_name.as_str()),
+            "marker must sit on the current theme"
+        );
+        let listed = (0..buf.area().height)
+            .filter(|y| {
+                let text = row_text(buf, width, *y);
+                app.themes.iter().any(|name| text.contains(name.as_str()))
+            })
+            .count();
+        assert!(listed >= 2, "overlay must list theme names, saw {listed}");
+        assert!(title < marker_row, "title above the list");
     }
 }

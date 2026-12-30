@@ -5,7 +5,79 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::app::App;
+use crate::app::{App, PickerKind};
+use crate::ui::SkinKind;
+
+/// Modal picker for `S`/`T`: lists every theme or skin, moves with the
+/// arrow keys, applies on Enter and leaves state untouched on Esc.
+pub fn picker(f: &mut Frame, area: Rect, app: &App) {
+    let (title, items, selected, current) = match app.picker {
+        Some(PickerKind::Theme) => (
+            " themes ",
+            app.themes.clone(),
+            app.picker_sel,
+            app.theme_name.clone(),
+        ),
+        Some(PickerKind::Skin) => (
+            " skins ",
+            SkinKind::ALL
+                .iter()
+                .map(|skin| skin.label().to_string())
+                .collect::<Vec<_>>(),
+            app.picker_sel,
+            app.skin.label().to_string(),
+        ),
+        None => return,
+    };
+    if items.is_empty() || area.width < 16 || area.height < 6 {
+        return;
+    }
+    let help = "↑/↓ move · enter select · esc cancel";
+    let longest = items
+        .iter()
+        .map(|item| item.chars().count())
+        .max()
+        .unwrap_or(8) as u16;
+    let width = (longest + 12).min(area.width.saturating_sub(2));
+    let height = (items.len() as u16 + 3).min(area.height.saturating_sub(2));
+    let rect = Rect::new(
+        (area.width - width) / 2,
+        (area.height - height) / 2,
+        width,
+        height,
+    );
+    let block = Block::bordered().title(title);
+    let inner = block.inner(rect);
+    f.render_widget(Clear, rect);
+    f.render_widget(block, rect);
+    let visible = inner.height as usize;
+    let first = selected.saturating_sub(visible.saturating_sub(1));
+    let mut lines = Vec::with_capacity(visible);
+    for (index, item) in items.iter().enumerate().skip(first).take(visible) {
+        let marker = if index == selected { "▸ " } else { "  " };
+        let suffix = if *item == current { "  (current)" } else { "" };
+        let text = format!("{marker}{item}{suffix}");
+        let style = if index == selected {
+            Style::default()
+                .bg(app.theme.selected_bg())
+                .fg(app.theme.selected_fg())
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        // Pad so the highlight spans the full row.
+        let padding = (inner.width as usize).saturating_sub(text.chars().count());
+        lines.push(Line::from(Span::styled(
+            format!("{text}{}", " ".repeat(padding)),
+            style,
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        help,
+        Style::default().fg(app.theme.inactive_fg()),
+    )));
+    f.render_widget(Paragraph::new(lines), inner);
+}
 
 fn clock_string() -> String {
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
@@ -158,7 +230,7 @@ pub(super) fn help(f: &mut Frame, area: Rect, app: &App) {
         ("p", "Pause or resume sampling".into()),
         ("Tab Space", "Next section · fold or expand".into()),
         (
-            "s/S t/T b/B",
+            "s/t cycle · S/T pick · b/B",
             format!(
                 "Skin {} · theme {} · bars {}",
                 app.skin_name(),

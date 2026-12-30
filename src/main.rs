@@ -24,7 +24,7 @@ mod snapshot;
 mod theme;
 mod ui;
 
-use app::App;
+use app::{App, PickerKind};
 
 type Tui = Terminal<CrosstermBackend<io::Stdout>>;
 
@@ -225,7 +225,15 @@ fn handle_key(app: &mut App, key: KeyEvent) -> io::Result<bool> {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         return Ok(true);
     }
-    if app.kill_prompt.is_some() {
+    if app.picker.is_some() {
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => app.picker_move(1),
+            KeyCode::Up | KeyCode::Char('k') => app.picker_move(-1),
+            KeyCode::Enter => app.picker_confirm()?,
+            KeyCode::Esc | KeyCode::Char('q') => app.picker_cancel(),
+            _ => {}
+        }
+    } else if app.kill_prompt.is_some() {
         match key.code {
             KeyCode::Enter | KeyCode::Char('y' | 'Y') => app.confirm_kill(),
             KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => app.cancel_kill(),
@@ -286,9 +294,9 @@ fn handle_key(app: &mut App, key: KeyEvent) -> io::Result<bool> {
             KeyCode::Char('c') => app.set_proc_sort(processes::SortKey::Cpu),
             KeyCode::Char('g') => app.set_proc_sort(processes::SortKey::Gtt),
             KeyCode::Char('s') => app.cycle_skin(true)?,
-            KeyCode::Char('S') => app.cycle_skin(false)?,
+            KeyCode::Char('S') => app.open_picker(PickerKind::Skin),
             KeyCode::Char('t') => app.cycle_theme(true)?,
-            KeyCode::Char('T') => app.cycle_theme(false)?,
+            KeyCode::Char('T') => app.open_picker(PickerKind::Theme),
             KeyCode::Char('b') => app.cycle_block(true)?,
             KeyCode::Char('B') => app.cycle_block(false)?,
             // Sorting is always reachable: the PROCESSES table is the
