@@ -71,11 +71,13 @@ the hidden `r` device refresh) are unchanged; only `Esc` became multi-stage.
 
 ## One-shot snapshot for scripts
 
-`halotop --print` samples once (about a second) and prints a compact
-line-oriented `key: value` overview — CPU, memory, tmpfs, swap, GPU, NPU and
+`halotop --print` takes two samples about a second apart (so the rates are
+real) and prints a compact line-oriented `key: value` overview — CPU, memory, tmpfs, swap, GPU, NPU and
 the top processes by combined sum — then exits, which makes it easy for
 scripts and AI agents to read host resource state. `--print --detail` extends
 each of the top 20 processes with PSS, systemd unit and command line.
+Without root, device attribution for processes you do not own reads `-`/`0`
+(see [Permissions and `sudo`](#permissions-and-sudo)).
 
 ```text
 halotop 0.2.6 | 12-30 03:09:29 UTC
