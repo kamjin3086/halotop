@@ -74,10 +74,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the graph labels.
 - `Esc` is now a two-stage key: it clears the process sort first and only
   quits when there is nothing left to cancel.
+- `--print --json` propagates serialization failures as errors (exit 1)
+  instead of emitting a stub `schema_version: 1` document.
+- The dim-text contrast floor is named and documented as a legibility floor
+  (2.5:1, deliberately below WCAG AA) rather than a WCAG floor; values and
+  behavior are unchanged.
 
 ### Fixed
 
 - Reap the spawned test process in every code path (`zombie_processes` Clippy lint).
+- Ctrl+C while a theme/skin picker is open cancels the uncommitted live
+  preview instead of persisting it on exit.
+- The picker's help line stays visible in terminals shorter than the theme
+  list.
+- Negative sensor temperature readings serialize as `null` in `--print --json`
+  instead of wrapping to huge unsigned integers; milli-degree CPU readings
+  between −999 and −1 m°C no longer truncate to `0`.
+- A saved halotop `state.json` is no longer overwritten on every startup by
+  the one-time legacy `amdtop` state copy.
 
 ## [0.2.6] - 2026-07-23
 
