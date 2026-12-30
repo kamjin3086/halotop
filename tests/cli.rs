@@ -71,7 +71,12 @@ fn unknown_options_exit_with_the_usage_code() {
         .output()
         .expect("failed to run halotop --bogus");
     assert_eq!(output.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown option"));
+    assert!(
+        stderr.contains("-h"),
+        "usage errors must point at -h for the command list"
+    );
 }
 
 #[test]

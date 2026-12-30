@@ -17,7 +17,7 @@ A companion agent skill lives in this repository at `skills/halotop/`
 | `halotop --print --detail` | Adds PSS, systemd unit and command line for the top 20 processes. |
 | `halotop --print --json` | Same data as JSON (preferred for machines). Combine with `--detail`. |
 | `halotop --version` / `--help` | Version and usage. |
-| `halotop update` | Advisory check against GitHub: prints the rename-based upgrade command for this install layout when a newer release exists. Exit 0 whether up to date or an upgrade is offered; non-zero only when the check itself fails. Executes nothing. |
+| `halotop --check-update` | Prints the rename-based upgrade command for this install layout (latest release via the /releases/latest redirect). Makes no network request and executes nothing; always exit 0. |
 | `sudo halotop --print …` | Full per-process GPU/NPU attribution (see [Root](#root)). |
 
 All of these are **read-only**: they never write `state.json` and never

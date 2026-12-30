@@ -109,7 +109,7 @@ enum Mode {
     Print { detail: bool, json: bool },
     Help,
     Version,
-    Update,
+    CheckUpdate,
 }
 
 fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
@@ -124,7 +124,7 @@ fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
         [] => Ok(Mode::Tui),
         [one] if one == "-h" || one == "--help" => Ok(Mode::Help),
         [one] if one == "-v" || one == "-V" || one == "--version" => Ok(Mode::Version),
-        [one] if one == "update" => Ok(Mode::Update),
+        [one] if one == "--check-update" => Ok(Mode::CheckUpdate),
         [first, rest @ ..] if first == "--print" => {
             let mut detail = false;
             let mut json = false;
@@ -142,14 +142,23 @@ fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
                         }
                         json = true;
                     }
-                    other => return Err(format!("unknown option: {other}")),
+                    other => {
+                        return Err(format!(
+                            "unknown option: {other}; run `{} -h` for available commands",
+                            env!("CARGO_PKG_NAME")
+                        ));
+                    }
                 }
             }
             Ok(Mode::Print { detail, json })
         }
-        [one] => Err(format!("unknown option: {one}")),
+        [one] => Err(format!(
+            "unknown option: {one}; run `{} -h` for available commands",
+            env!("CARGO_PKG_NAME")
+        )),
         _ => Err(format!(
-            "too many options; usage: {} [--print [--detail] [--json]]",
+            "too many options; usage: {} [--print [--detail] [--json]]; run `{} -h` for all options",
+            env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_NAME")
         )),
     }
@@ -163,7 +172,7 @@ fn handle_cli() -> io::Result<bool> {
         Mode::Tui => Ok(false),
         Mode::Help => {
             println!(
-                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -v, -V, --version   Print version\n      update            Check GitHub for a newer release and print the upgrade command\n      --print            Print a one-shot plain-text snapshot and exit\n      --print --detail   Include PSS, unit and command line per process\n      --print --json     Emit the snapshot as JSON (schema_version pinned)",
+                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -v, -V, --version   Print version\n      --check-update      Print the upgrade command for the latest release; changes nothing\n      --print            Print a one-shot plain-text snapshot and exit\n      --print --detail   Include PSS, unit and command line per process\n      --print --json     Emit the snapshot as JSON (schema_version pinned)",
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_NAME")
@@ -174,8 +183,8 @@ fn handle_cli() -> io::Result<bool> {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(true)
         }
-        Mode::Update => {
-            run_update()?;
+        Mode::CheckUpdate => {
+            run_check_update()?;
             Ok(true)
         }
         Mode::Print { detail, json } => {
@@ -209,58 +218,6 @@ fn print_snapshot(detail: bool, json: bool) -> io::Result<()> {
 /// Repository whose releases `halotop update` checks; the fork publishes here.
 const UPDATE_REPO: &str = "kamjin3086/halotop";
 
-fn parse_release_tag(body: &str) -> io::Result<String> {
-    let value: serde_json::Value = serde_json::from_str(body).map_err(io::Error::other)?;
-    value
-        .get("tag_name")
-        .and_then(|tag| tag.as_str())
-        .map(|tag| tag.trim_start_matches('v').to_string())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "release JSON has no tag_name"))
-}
-
-/// Latest release tag without the `v` prefix. Uses curl rather than a TLS
-/// dependency: the install one-liners already require curl on every target.
-fn fetch_latest_release_tag() -> io::Result<String> {
-    let url = format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest");
-    let output = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "20", &url])
-        .output()
-        .map_err(|error| io::Error::other(format!("update check needs curl: {error}")))?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "GitHub API request failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    parse_release_tag(&String::from_utf8_lossy(&output.stdout))
-}
-
-/// Component-wise semver comparison; non-numeric suffixes (old `-halotop.N`
-/// tags) contribute their leading digits only, so old tags never outrank 0.3.x.
-fn release_is_newer(latest: &str, current: &str) -> bool {
-    let key = |version: &str| -> Vec<u64> {
-        version
-            .split('.')
-            .map(|part| {
-                part.chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect::<String>()
-                    .parse()
-                    .unwrap_or(0)
-            })
-            .collect()
-    };
-    let (new, old) = (key(latest), key(current));
-    for index in 0..new.len().max(old.len()) {
-        let new_part = new.get(index).copied().unwrap_or(0);
-        let old_part = old.get(index).copied().unwrap_or(0);
-        if new_part != old_part {
-            return new_part > old_part;
-        }
-    }
-    false
-}
-
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
@@ -280,7 +237,7 @@ fn needs_sudo(exe: &std::path::Path) -> bool {
 
 /// Downloads to a temp file and installs by rename: writing in place would
 /// hit ETXTBSY on the running binary, rename over a running inode is safe.
-fn update_command(exe: &std::path::Path, url: &str, sudo: bool) -> String {
+fn upgrade_command(exe: &std::path::Path, url: &str, sudo: bool) -> String {
     let temporary = "/tmp/halotop-update";
     let install = if sudo { "sudo install" } else { "install" };
     format!(
@@ -294,27 +251,26 @@ fn update_command(exe: &std::path::Path, url: &str, sudo: bool) -> String {
     )
 }
 
-fn run_update() -> io::Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
-    let latest = fetch_latest_release_tag()?;
-    if !release_is_newer(&latest, current) {
-        println!(
-            "{} {} is the latest release.",
-            env!("CARGO_PKG_NAME"),
-            current
-        );
-        return Ok(());
-    }
+/// Prints upgrade guidance for the latest release. Deliberately makes no
+/// network request: hosts behind proxies or firewalls must still get the
+/// guidance, and only the printed command touches the network — by the user,
+/// explicitly. Uses the /releases/latest redirect, never the API.
+fn run_check_update() -> io::Result<()> {
     let exe = std::env::current_exe().map_err(io::Error::other)?;
-    let url = format!("https://github.com/{UPDATE_REPO}/releases/download/v{latest}/halotop");
-    println!("A new halotop release is available: {latest} (you have {current}).");
-    println!();
-    println!("Upgrade with:");
-    println!("  {}", update_command(&exe, &url, needs_sudo(&exe)));
+    let url = format!("https://github.com/{UPDATE_REPO}/releases/latest/download/halotop");
+    println!(
+        "{} {} installed.",
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_PKG_VERSION")
+    );
+    println!("Release notes and latest version: https://github.com/{UPDATE_REPO}/releases/latest");
+    println!("If that release is newer than yours, upgrade with:");
+    println!("  {}", upgrade_command(&exe, &url, needs_sudo(&exe)));
     println!();
     println!(
-        "The command downloads to a temp file and installs by rename, so it is safe \n\
-         to run while halotop is running."
+        "The command downloads the latest release to a temp file and installs over \n\
+         this binary by rename, so it is safe to run while halotop is running. \n\
+         Running this check itself changes nothing."
     );
     Ok(())
 }
@@ -566,43 +522,28 @@ mod tests {
     }
 
     #[test]
-    fn parse_mode_accepts_a_lone_update_and_rejects_combinations() {
+    fn parse_mode_accepts_check_update_and_rejects_everything_else() {
         let os = |args: &[&str]| -> Vec<std::ffi::OsString> {
             args.iter()
                 .map(|arg| std::ffi::OsString::from(*arg))
                 .collect()
         };
-        assert_eq!(super::parse_mode(&os(&["update"])), Ok(Mode::Update));
-        assert!(super::parse_mode(&os(&["update", "--json"])).is_err());
-        assert!(super::parse_mode(&os(&["update", "extra"])).is_err());
-    }
-
-    #[test]
-    fn release_comparison_orders_versions_component_wise() {
-        assert!(super::release_is_newer("0.4.0", "0.3.0"));
-        assert!(super::release_is_newer("0.3.1", "0.3.0"));
-        assert!(super::release_is_newer("0.10.0", "0.3.0"));
-        assert!(super::release_is_newer("1.0.0", "0.3.0"));
-        assert!(!super::release_is_newer("0.3.0", "0.3.0"));
-        assert!(!super::release_is_newer("0.3.0", "0.3.1"));
-        assert!(!super::release_is_newer("0.2.6-halotop.5", "0.3.0"));
-    }
-
-    #[test]
-    fn release_tag_parsing_strips_the_v_prefix_and_rejects_garbage() {
         assert_eq!(
-            super::parse_release_tag(r#"{"tag_name":"v0.4.0"}"#).expect("tag"),
-            "0.4.0"
+            super::parse_mode(&os(&["--check-update"])),
+            Ok(Mode::CheckUpdate)
         );
-        assert!(super::parse_release_tag("{}").is_err());
-        assert!(super::parse_release_tag("not json").is_err());
+        assert!(
+            super::parse_mode(&os(&["update"])).is_err(),
+            "the bare update verb must not exist"
+        );
+        assert!(super::parse_mode(&os(&["--check-update", "--json"])).is_err());
     }
 
     #[test]
-    fn update_command_installs_by_rename_with_sudo_only_when_needed() {
+    fn upgrade_command_installs_by_rename_with_sudo_only_when_needed() {
         let exe = std::path::Path::new("/usr/local/bin/halotop");
         let url = "https://example.com/halotop";
-        let plain = super::update_command(exe, url, false);
+        let plain = super::upgrade_command(exe, url, false);
         assert!(
             plain.starts_with("curl -fsSL --max-time 60 -o '/tmp/halotop-update' "),
             "{plain}"
@@ -613,9 +554,10 @@ mod tests {
         );
         assert!(plain.contains("&& rm -f '/tmp/halotop-update'"), "{plain}");
         assert!(!plain.contains("sudo"), "{plain}");
-        let sudo = super::update_command(exe, url, true);
+        let sudo = super::upgrade_command(exe, url, true);
         assert!(sudo.contains("&& sudo install -m 755"), "{sudo}");
-        let spaced = super::update_command(std::path::Path::new("/opt/my bin/halotop"), url, false);
+        let spaced =
+            super::upgrade_command(std::path::Path::new("/opt/my bin/halotop"), url, false);
         assert!(spaced.contains("'/opt/my bin/halotop'"), "{spaced}");
     }
 
