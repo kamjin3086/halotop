@@ -23,7 +23,7 @@ Prebuilt (x86_64 Linux, needs only libdrm):
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
-  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.4/halotop
+  https://github.com/kamjin3086/halotop/releases/download/v0.3.0/halotop
 sudo chmod 755 /usr/local/bin/halotop
 ```
 

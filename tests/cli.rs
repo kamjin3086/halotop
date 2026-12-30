@@ -89,6 +89,34 @@ fn missing_amd_gpu_exits_with_the_hardware_code() {
 }
 
 #[test]
+fn readme_changelog_and_skill_track_the_cargo_version() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo = std::fs::read_to_string(manifest.join("Cargo.toml")).expect("Cargo.toml");
+    let version = cargo
+        .lines()
+        .find(|line| line.starts_with("version = "))
+        .and_then(|line| line.split('"').nth(1))
+        .expect("version line")
+        .to_string();
+    let readme = std::fs::read_to_string(manifest.join("README.md")).expect("README.md");
+    let skill =
+        std::fs::read_to_string(manifest.join("skills/halotop/SKILL.md")).expect("SKILL.md");
+    let changelog = std::fs::read_to_string(manifest.join("CHANGELOG.md")).expect("CHANGELOG.md");
+    assert!(
+        readme.contains(&format!("releases/download/v{version}/halotop")),
+        "README install one-liner must point at v{version}"
+    );
+    assert!(
+        skill.contains(&format!("releases/download/v{version}/halotop")),
+        "skill install URL must point at v{version}"
+    );
+    assert!(
+        changelog.contains(&format!("## [{version}]")),
+        "CHANGELOG must carry a [{version}] section"
+    );
+}
+
+#[test]
 fn print_json_is_machine_readable_and_schema_pinned() {
     if !amdgpu_present() {
         eprintln!("skipping: no AMD GPU (vendor 0x1002) on this host");
