@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `halotop update`: advisory check against the GitHub releases API; when a
+  newer release exists it prints the exact upgrade command for the install
+  layout (temp download + rename install, `sudo` only when needed). Executes
+  nothing itself; exit 0 whether up to date or an upgrade is offered.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

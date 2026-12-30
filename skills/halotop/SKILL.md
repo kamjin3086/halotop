@@ -39,6 +39,7 @@ these features). Never modify `~/.config/halotop`.
 halotop --print --json            # machine-readable, schema_version pinned
 halotop --print --detail          # + PSS / unit / cmdline for top 20
 sudo halotop --print --json       # full GPU/NPU attribution (see below)
+halotop update                    # advisory: prints the upgrade command if newer
 ```
 
 All read-only: snapshots never write state and never stop processes.

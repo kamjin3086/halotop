@@ -133,6 +133,11 @@ when a human dispatches it (Actions tab, or
 `gh workflow run release.yml -f tag=v0.3.0`), and the tag must
 already exist.
 
+`halotop update` checks GitHub for a newer release and prints the exact
+upgrade command for your install layout (download to a temp file, install by
+rename — safe to run while halotop is running; `sudo` only when the binary is
+not yours to write). It never replaces anything by itself.
+
 ### Build from source (any architecture, any glibc)
 
 ```sh
