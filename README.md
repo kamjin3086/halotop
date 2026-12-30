@@ -49,7 +49,7 @@ rest of amdtop works.
 | **CPU attribution** | `RSS` and `CPU%` stay together even at 80 columns. New profiles rank by combined allocations. Existing saved sort and filter choices still apply. |
 | **Persistence** | Sort, all/GPU filter, skin, theme and block style persist in `state.json`. |
 | **Presentation strategies** | Five skins share one data/input model: **Classic** (original stacked amdtop), **Signal** (warm alert dashboard), **Compact** (two-column dashboard), **Telemetry** (history charts) and **Cards** (resource cards beside processes). Skins only compose existing telemetry; selecting one suggests its palette. |
-| **Themes** | 45 embedded themes; `t` cycles and `T` opens the picker. The Classic skin suggests `horizon` on fresh installs. Dim text carries a WCAG contrast floor, so secondary lines (the tmpfs line included) stay legible on dark themes. |
+| **Themes** | 45 embedded themes; `t` cycles and `T` opens the picker. The Classic skin suggests `horizon` on fresh installs. Dim text carries a legibility contrast floor (intentionally below WCAG AA so already-readable themes keep their palette), so secondary lines (the tmpfs line included) stay legible on dark themes. |
 | **Pickers** | `S`/`T` open overlay pickers for skins and themes: moving the highlight live-previews the entry on the main view, Enter commits and persists, Esc restores the previous skin/theme without writing state. |
 | **Snapshot mode** | `--print` and `--print --detail` emit one-shot `key: value` snapshots for scripts and AI agents (see below). |
 
@@ -73,8 +73,9 @@ rest of amdtop works.
 | `a` | Show all processes / GPU clients only |
 | `j` `k`, `PgUp` `PgDn`, `Home` `End` | Scroll the process list |
 
-Upstream keys (`q`/`Ctrl+C`, `Tab`, `Shift+Tab`, `Space`, `t`/`T`, `b`/`B`, and
-the hidden `r` device refresh) are unchanged; only `Esc` became multi-stage.
+Upstream keys (`q`/`Ctrl+C`, `Tab`, `Shift+Tab`, `Space`, `b`/`B`, and
+the hidden `r` device refresh) are unchanged; `t`/`T` keep cycling but `T`
+also opens the theme picker, and `Esc` became multi-stage.
 
 ## One-shot snapshot for scripts
 
@@ -208,9 +209,10 @@ install; everything else (sort order, skin, theme, collapse flags) lives in
 - **Source**: re-run `./install.sh` (or `cargo install --path . --force`).
   The `/usr/local/bin` symlink keeps `sudo halotop` working across updates.
 
-- **State**: the fork migrates upstream `amdtop` state once on first run; the
-  `state.json` schema is stable between halotop releases, so updates need no
-  migration step.
+- **State**: the fork copies upstream `amdtop` state once, and only while no
+  halotop `state.json` exists yet (a saved halotop state always wins);
+  the `state.json` schema is stable between halotop releases, so updates need
+  no migration step.
 
 ### Installing with an AI agent
 
