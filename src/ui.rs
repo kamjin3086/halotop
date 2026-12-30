@@ -486,6 +486,26 @@ mod tests {
     }
 
     #[test]
+    fn picker_box_width_fits_the_longest_theme_name() {
+        let mut app = test_app();
+        app.open_picker(crate::app::PickerKind::Theme);
+        let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+        terminal.draw(|frame| super::draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let width = buf.area().width;
+        let longest = app
+            .themes
+            .iter()
+            .map(|name| name.as_str())
+            .max_by_key(|name| name.chars().count())
+            .expect("at least one theme name");
+        assert!(
+            find_row(buf, width, longest).is_some(),
+            "longest name {longest:?} must render without truncation"
+        );
+    }
+
+    #[test]
     fn picker_help_line_stays_visible_when_the_list_outgrows_the_area() {
         let mut app = test_app();
         app.open_picker(crate::app::PickerKind::Theme);
