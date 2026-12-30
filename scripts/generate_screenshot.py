@@ -339,6 +339,14 @@ def capture_terminal(
     stream = pyte.Stream(screen)
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     os.set_blocking(master, False)
+    send_keys = (
+        args.send_keys.encode("ascii", "backslashreplace")
+        .decode("unicode_escape")
+        .encode("latin-1")
+        if args.send_keys
+        else None
+    )
+    keys_sent = send_keys is None
     started = time.monotonic()
     deadline = started + args.capture_seconds
     latest_data = started
@@ -363,8 +371,14 @@ def capture_terminal(
                 continue
 
             elapsed = time.monotonic() - started
+            if send_keys is not None and not keys_sent and elapsed >= 1.0:
+                os.write(master, send_keys)
+                keys_sent = True
+                latest_data = time.monotonic()
+                continue
             if (
                 args.prefer_text
+                and keys_sent
                 and elapsed >= args.min_candidate_seconds
                 and time.monotonic() - latest_data >= 0.03
                 and args.prefer_text in "\n".join(screen.display)
@@ -581,6 +595,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--rows", type=positive_int, default=46, help="terminal character rows"
+    )
+    parser.add_argument(
+        "--send-keys",
+        type=str,
+        default=None,
+        help=(
+            "keystrokes sent to the PTY ~1s after launch so a capture can open a "
+            "pane or move the cursor; backslash escapes like \\n are interpreted"
+        ),
     )
     parser.add_argument("--capture-seconds", type=positive_float, default=13.0)
     parser.add_argument("--min-candidate-seconds", type=positive_float, default=8.0)

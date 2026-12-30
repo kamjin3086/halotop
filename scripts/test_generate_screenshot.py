@@ -89,6 +89,12 @@ class ScreenshotHelperTests(unittest.TestCase):
             # dense font glyph.
             self.assertEqual(image.getpixel((9, 12)), (0, 0, 0))
 
+    def test_send_keys_option_defaults_to_none_and_accepts_escapes(self):
+        self.assertIsNone(build_parser().parse_args([]).send_keys)
+        self.assertEqual(
+            build_parser().parse_args(["--send-keys", "jjjjd"]).send_keys, "jjjjd"
+        )
+
     def test_skin_defaults_to_application_default_and_reaches_capture_state(self):
         args = build_parser().parse_args([])
         self.assertEqual(args.skin, "")
