@@ -37,17 +37,21 @@ rest of amdtop works.
 
 | Area | Change |
 |---|---|
-| **Process list** | Lists **every** process, not just GPU clients. Kernel threads and zombies (no address space) are filtered out. `a` toggles back to GPU clients only. |
+| **Process list** | Lists **every** process, not just GPU clients, across the full terminal width. Kernel threads and zombies (no address space) are filtered out. `a` toggles back to GPU clients only. |
 | **Combined allocations** | `RSS + SWAP + VRAM + GTT` ranks processes. Shared mappings may overlap; this is not reclaimable RAM. |
 | **`SWAP` column** | `VmSwap` from `/proc/<pid>/status`. Swapped-out pages still occupy physical RAM inside zram, which is why a heavy process can look tiny in a resident-only view. |
 | **Column-cursor sorting** | `←`/`→` walk the sortable columns and sort the focused one biggest-first; the cursor cycles, and from the unsorted view it enters at the combined sum. `Esc` clears. The active column is drawn as an inverted header cell with a `▼`. |
 | **Detail pane** | `d` (or `Esc`) toggles a full-width pane under the table for the selected process: command line (wrapping to a second row), executable, cwd, state/uid/threads/ppid/uptime/fds, `RSS`/`PSS`/`HWM`/`SWAP`/`VmSize`, io counters, and the owning systemd unit or container scope with the command that manages it. GPU numbers are not repeated — the selected row already shows them. |
 | **Graceful stop** | `x` opens a small confirmation dialog and sends **SIGTERM only**. Init (PID 1), halotop itself and other users' processes are refused up front; the dialog warns when the target belongs to a supervised unit whose restart policy may bring it back. halotop never calls `systemctl`/`docker`: those force-kill after their own timeout, which would break the "ask, never force" contract. |
 | **Load dashboard** | At 120 columns or more on a single-GPU host, CPU and core history stay together, with memory and GPU alongside. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
-| **Memory pressure** | Available RAM, shared memory, cache, dirty pages, tmpfs usage, swap-in/out rates and 10-second memory pressure. |
+| **tmpfs line** | A dedicated `/tmp` + `/dev/shm` usage/limit line under the memory gauge: tmpfs pages are RAM that no process's RSS ever accounts for. |
+| **Memory pressure** | Available RAM, shared memory, cache, dirty pages, swap-in/out rates and 10-second memory pressure (PSI10). |
 | **CPU attribution** | `RSS` and `CPU%` stay together even at 80 columns. New profiles rank by combined allocations. Existing saved sort and filter choices still apply. |
 | **Persistence** | Sort, all/GPU filter, skin, theme and block style persist in `state.json`. |
 | **Presentation strategies** | Five skins share one data/input model: **Classic** (original stacked amdtop), **Signal** (warm alert dashboard), **Compact** (two-column dashboard), **Telemetry** (history charts) and **Cards** (resource cards beside processes). Skins only compose existing telemetry; selecting one suggests its palette. |
+| **Themes** | 45 embedded themes; `t` cycles and `T` opens the picker. The Classic skin suggests `horizon` on fresh installs. Dim text carries a WCAG contrast floor, so secondary lines (the tmpfs line included) stay legible on dark themes. |
+| **Pickers** | `S`/`T` open overlay pickers for skins and themes: moving the highlight live-previews the entry on the main view, Enter commits and persists, Esc restores the previous skin/theme without writing state. |
+| **Snapshot mode** | `--print` and `--print --detail` emit one-shot `key: value` snapshots for scripts and AI agents (see below). |
 
 ## Keys added by this fork
 
@@ -60,8 +64,8 @@ rest of amdtop works.
 | `f` | Pin the current target or release it to return to live ranking. Moving the cursor also follows the selected target. |
 | `e` | Toggle per-engine counters where space permits |
 | `p` | Pause or resume sampling, keeping navigation available |
-| `s` / `S` | `s` cycles the presentation skin; `S` opens the skin picker (arrows + Enter). A skin brings its palette; `t`/`T` can override it |
-| `t` / `T` | `t` cycles the embedded theme; `T` opens the theme picker. Enter applies and persists, Esc changes nothing |
+| `s` / `S` | `s` cycles the presentation skin; `S` opens the skin picker with live preview (arrows move, Enter commits, Esc restores). A skin brings its palette; `t`/`T` can override it |
+| `t` / `T` | `t` cycles the embedded theme; `T` opens the theme picker with live preview (arrows move, Enter commits and persists, Esc restores the previous theme) |
 | `?` | Toggle keyboard help |
 | `Esc` | Dismiss the active dialog, search or details; clear filter, follow and sort one layer at a time, then quit |
 | `d` | Show / hide the detail pane for the selected process |
@@ -248,7 +252,8 @@ Agents: follow the steps in order and ask only where marked.
 ## Skins
 
 Five presentation skins share the same data. `s`/`S` switches the layout
-skin, `t`/`T` applies any embedded theme on top, and the two combine freely:
+skin and `t`/`T` applies any embedded theme on top (capital `S`/`T` open
+overlay pickers that live-preview each entry), and the two combine freely:
 every design-backed skin also defaults to the palette sampled from its
 reference design. In this fork the Classic skin's suggested palette is
 `horizon`; upstream's default there is `tokyo-night`. The committed captures are rendered with
