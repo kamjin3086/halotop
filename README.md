@@ -104,7 +104,7 @@ built on Fedora 44, so it needs a Fedora-44-or-newer glibc):
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
-  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.1/halotop-x86_64-linux
+  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.1/halotop
 sudo chmod 755 /usr/local/bin/halotop
 ```
 
