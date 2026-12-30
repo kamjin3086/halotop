@@ -8,14 +8,14 @@
 > Everything below the divider is the upstream README, kept verbatim. Only the
 > section above it describes this fork.
 
-![halotop on a Strix Halo APU: the process table sorted by the combined sum with a root-owned model server on top, the highlighted row showing GPU-held GTT and VRAM, and the detail pane open underneath on a desktop process](docs/screenshot-fork.png)
+![halotop on a Strix Halo APU: the process table sorted by the combined sum with a root-owned model server on top, the expanded NPU client list, and the detail pane open underneath on a desktop process](docs/screenshot-fork.png)
 
-*PROCESSES sorted by `SUM≈` (`RSS + SWAP + VRAM + GTT`) on a Ryzen AI MAX+ 395.
-The leader is a root-owned model server at ~39G of resident and swapped memory;
-its GPU-held memory is only readable by root, so this user-session capture shows
-`-` there. The highlighted row tells the unified-memory story for a process you
-own: **622M of GTT and 136M of VRAM** the GPU driver holds on the desktop
-shell's behalf. Below the table the `d` detail pane expands the selected
+*PROCESSES sorted by `SUM≈` (`RSS + SWAP + VRAM + GTT`) on a Ryzen AI MAX+ 395,
+captured as root. The leader is a root-owned model server: 39.9G resident plus
+**33.4G of GTT** the GPU driver holds on its behalf — invisible to
+resident-only views. The highlighted row shows the same story for a desktop
+process (622M GTT, 136M VRAM). The expanded NPU panel lists device clients
+with per-context memory, and the `d` detail pane below expands the selected
 process — here a desktop one — with its command line, owning systemd unit and
 io counters.*
 
