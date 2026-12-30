@@ -198,6 +198,29 @@ gauges as sparse terminal-style dots so they stay legible.
 
 ![cards skin with the soft-dusk theme](docs/screenshots/cards.png)
 
+## Permissions and `sudo`
+
+Most of the dashboard works as an ordinary user: CPU, memory, GPU and NPU
+totals, sensors, and the per-process PID, name, RSS, CPU%, swap and
+command line all come from world-readable `/proc` entries.
+
+Two per-process sources are owner-or-root only:
+
+- `/proc/<pid>/smaps_rollup` provides the `Pss` figure. For processes you
+  do not own it is unreadable, so `--detail` omits `pss=` on those rows.
+- `/proc/<pid>/fdinfo` provides per-process device attribution: the NPU
+  client list and each process's VRAM/GTT. Without root, processes owned
+  by other users (typically root services such as inference daemons) never
+  appear as GPU/NPU clients and their VRAM/GTT read as `-`; on a
+  single-user machine this can make the NPU client count read `0` even
+  while a root service holds the device.
+
+For the complete picture, start halotop with `sudo`: `sudo halotop`. That
+is the recommended daily invocation whenever processes you do not own
+matter. Note that state (theme, skin, collapse flags) is stored per user,
+so a `sudo` session reads root's `~/.config/halotop` and does not share the
+settings of your normal session.
+
 ## Notes and limitations
 
 - The fork tracks upstream `v0.2.6`; `libamdgpu_top` is pinned to `=0.11.5`
