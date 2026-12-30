@@ -117,6 +117,17 @@ SWP bars dim to `inactive` under `swap_quiet` (pre-existing behavior); the
 cards GPU bar follows `gradients.gpu`, so its salmon fill depends on the
 gradient cap, not the memory ramp.
 
+Parity pass (second round): a data-item audit across the four skins found
+missing facts (PSI10/swap rates, /dev/shm, dirty, VRAM free, telemetry CPU
+sensor tail, NPU stats while collapsed, cards table numeric columns). All
+four skins now surface the union set: telemetry CPU card gained the
+GHz/°C/W tail and the MEM & GPU card the shared/tmpfs/PSI/swap-rate line;
+signal MEM card gained PSI10 + swap rates and the collapsed NPU card title
+carries pct/clients/memory; cards gained dirty + /dev/shm + VRAM free and the
+process table now carries SUM (renamed from MEM), ΔRSS60, GTT, VRAM, SWAP
+with the bar clamped so names stay readable. 240 tests green; captures
+re-verified at 188x46.
+
 ## 约束与风险
 
 - 不改共享遥测/交互逻辑（既有 plans 约束）；只动主题数据与默认绑定。

@@ -29,8 +29,8 @@ const TABLE_MIN_NARROW: u16 = 8;
 const CORE_COLS: usize = 4;
 /// Name budget inside the swap-consumer line.
 const CONSUMER_NAME_MAX: usize = 16;
-/// MEM card natural height: two borders plus five content rows.
-const MEM_ROWS: u16 = 7;
+/// MEM card natural height: two borders plus six content rows.
+const MEM_ROWS: u16 = 8;
 /// MEM card floor: headline, RAM bar and swap bar.
 const MEM_MIN: u16 = 3;
 
@@ -545,6 +545,20 @@ fn mem_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         Span::styled(" · dirty ", Style::default().fg(app.theme.proc_misc())),
         value(m.dirty_kb),
     ]));
+    // Pressure and swap traffic belong on the MEM card like the compact skin.
+    let psi = m
+        .activity
+        .psi10
+        .map_or_else(|| "-".to_string(), |p| format!("{p:.2}%"));
+    let (swap_in, swap_out) = m.activity.swap_kbps.unwrap_or((0, 0));
+    lines.push(Line::from(vec![
+        Span::styled("PSI10 ", Style::default().fg(app.theme.proc_misc())),
+        Span::styled(psi, Style::default().fg(app.theme.main_fg())),
+        Span::styled(
+            format!(" · in {swap_in}K/s · out {swap_out}K/s"),
+            Style::default().fg(app.theme.main_fg()),
+        ),
+    ]));
     let (pct, swap_value) = if !m.has_swap_info {
         (None, String::new())
     } else if m.swap_total_kb == 0 {
@@ -765,7 +779,22 @@ fn draw_npu_card(f: &mut Frame, area: Rect, app: &App) {
         .npu_info
         .as_ref()
         .map_or("XDNA", |n| n.name.trim_start_matches("NPU ").trim());
-    let title = format!("NPU · {name}");
+    // Collapsed cards still carry the stats so no skin shows a bare name.
+    let title = if app.is_collapsed(Section::Npu) {
+        let pct = app.hist_npu.latest();
+        let clients = npu::npu_ctx_count(app);
+        let memory: u64 = app
+            .active_apps()
+            .flat_map(|a| &a.stat.xdna_fdinfo.proc_usage)
+            .map(|p| p.usage.total_memory)
+            .sum();
+        format!(
+            "NPU · {name} · {pct}% · clients {clients} · {}",
+            fmt_kib(Some(memory))
+        )
+    } else {
+        format!("NPU · {name}")
+    };
     let block = card_block(app, Some(Section::Npu), &title, SectionBox::Npu);
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -1133,5 +1162,40 @@ mod tests {
         let text = all_text(&terminal);
         assert!(text.contains("NPU · Strix Halo"), "{text}");
         assert!(text.contains("telemetry unavailable"), "{text}");
+    }
+
+    /// Every skin must report the same memory facts: PSI10 and swap traffic
+    /// belong in the MEM card like they are in compact.
+    #[test]
+    fn mem_card_reports_psi_and_swap_traffic() {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal
+            .draw(|frame| super::draw(frame, Rect::new(0, 0, 206, 56), &mut app))
+            .unwrap();
+        let text = all_text(&terminal);
+        assert!(text.contains("PSI10"), "{text}");
+        assert!(text.contains("K/s"), "{text}");
+    }
+
+    /// The collapsed NPU card still has to carry the clients/memory stats so
+    /// no skin shows a bare name while others show details.
+    #[test]
+    fn collapsed_npu_card_title_carries_clients_and_memory() {
+        let mut app = test_app();
+        app.has_npu = true;
+        app.npu_info = Some(crate::app::NpuInfo {
+            name: "NPU Strix Halo".into(),
+            bdf: "04:00.0".into(),
+            fw_version: None,
+            fdinfo_supported: false,
+        });
+        app.collapse.npu = true;
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal
+            .draw(|frame| super::draw(frame, Rect::new(0, 0, 206, 56), &mut app))
+            .unwrap();
+        let text = all_text(&terminal);
+        assert!(text.contains("clients"), "{text}");
     }
 }

@@ -533,10 +533,11 @@ fn draw_mem_card(f: &mut Frame, area: Rect, app: &App) {
         inner.width as usize,
         vec![(
             format!(
-                "used {} · shared {} · cache {}",
+                "used {} · shared {} · cache {} · dirty {}",
                 fmt_gb(m.mem_used_gb()),
                 processes::fmt_kib(m.shared_kb),
                 processes::fmt_kib(m.cached_kb),
+                processes::fmt_kib(m.dirty_kb),
             ),
             Style::default().fg(app.theme.graph_text()),
         )],
@@ -546,16 +547,14 @@ fn draw_mem_card(f: &mut Frame, area: Rect, app: &App) {
             inner.width as usize,
             vec![(
                 format!(
-                    "tmpfs {} · PSI10 {}",
+                    "tmpfs {} · {} · PSI10 {}",
                     m.activity.tmp.map_or_else(
                         || "-".to_string(),
-                        |(used, total)| {
-                            format!(
-                                "{}/{}",
-                                processes::fmt_kib(Some(used)),
-                                processes::fmt_kib(Some(total))
-                            )
-                        },
+                        |(used, _)| { processes::fmt_kib(Some(used)) }
+                    ),
+                    m.activity.shm.map_or_else(
+                        || "/dev/shm -".to_string(),
+                        |(used, _)| { format!("/dev/shm {}", processes::fmt_kib(Some(used))) }
                     ),
                     m.activity
                         .psi10
@@ -643,6 +642,10 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &App) {
             format!("GTT {} / {}", fmt_bytes(gtt_used), fmt_bytes(gtt_total)),
             Style::default().fg(app.theme.graph_text()),
         ));
+        parts.push((
+            format!("{} free", fmt_bytes(vram_total.saturating_sub(vram_used))),
+            Style::default().fg(app.theme.graph_text()),
+        ));
         if let Some(power) = a
             .stat
             .sensors
@@ -651,6 +654,22 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &App) {
             .map(|power| power.value)
         {
             parts.push((format!("{power}W"), Style::default().fg(app.theme.power())));
+        }
+        if let Some(cap) = a
+            .stat
+            .sensors
+            .as_ref()
+            .and_then(|s| s.power_cap.as_ref())
+            .and_then(|cap| {
+                [cap.current, cap.default]
+                    .into_iter()
+                    .find(|watts| *watts > 0)
+            })
+        {
+            parts.push((
+                format!("limit {cap}W"),
+                Style::default().fg(app.theme.power()),
+            ));
         }
         if let Some(temp) = gpu_temperature(device) {
             parts.push((
@@ -787,12 +806,20 @@ struct ProcessColumns {
     widths: Vec<u16>,
     bar: Option<u16>,
     gpu: bool,
+    /// Full numeric set (ΔRSS60/GTT/VRAM/SWAP) so no skin hides data the
+    /// others show; drops before the bar and GPU column when narrow.
+    rich: bool,
 }
 
 fn process_columns(inner: u16) -> ProcessColumns {
     let mut gpu = inner >= 64;
+    let mut rich = inner >= 96;
     let mut bar = if inner >= 56 {
-        Some(inner.saturating_sub(60).clamp(BAR_MIN_WIDTH, BAR_MAX_WIDTH))
+        Some(
+            inner
+                .saturating_sub(60 + u16::from(rich) * 25)
+                .clamp(BAR_MIN_WIDTH, BAR_MAX_WIDTH),
+        )
     } else {
         None
     };
@@ -800,15 +827,18 @@ fn process_columns(inner: u16) -> ProcessColumns {
     // name column stays readable.
     let name = loop {
         let spacing = 4 + u16::from(gpu) + u16::from(bar.is_some());
-        let fixed: u16 = 8 + 6 + 6 + 5 + if gpu { 3 } else { 0 } + bar.unwrap_or(0);
+        let rich_width: u16 = if rich { 6 + 6 + 6 + 7 } else { 0 };
+        let fixed: u16 = 8 + 6 + 6 + 5 + rich_width + if gpu { 3 } else { 0 } + bar.unwrap_or(0);
         let name = inner.saturating_sub(fixed + spacing);
-        if name >= 4 || (!gpu && bar.is_none()) {
+        if name >= 4 || (!gpu && bar.is_none() && !rich) {
             break name;
         }
         if gpu {
             gpu = false;
-        } else {
+        } else if bar.is_some() {
             bar = None;
+        } else {
+            rich = false;
         }
     };
     let mut widths: Vec<u16> = vec![8, name, 6];
@@ -816,11 +846,24 @@ fn process_columns(inner: u16) -> ProcessColumns {
         widths.push(bar);
     }
     widths.push(6);
+    if rich {
+        widths.push(6);
+    }
     widths.push(5);
+    if rich {
+        widths.push(6);
+        widths.push(6);
+        widths.push(7);
+    }
     if gpu {
         widths.push(3);
     }
-    ProcessColumns { widths, bar, gpu }
+    ProcessColumns {
+        widths,
+        bar,
+        gpu,
+        rich,
+    }
 }
 
 fn draw_process_panel(f: &mut Frame, area: Rect, app: &mut App) {
@@ -938,13 +981,21 @@ fn header_row(app: &App, columns: &ProcessColumns) -> Row<'static> {
     let mut headers: Vec<(&'static str, Option<SortKey>, Alignment)> = vec![
         ("PID", None, Alignment::Right),
         ("NAME", None, Alignment::Left),
-        ("MEM", Some(SortKey::Total), Alignment::Right),
+        ("SUM", Some(SortKey::Total), Alignment::Right),
     ];
     if columns.bar.is_some() {
         headers.push(("MEMORY BAR", None, Alignment::Left));
     }
     headers.push(("RSS", Some(SortKey::Mem), Alignment::Right));
+    if columns.rich {
+        headers.push(("ΔRSS60", None, Alignment::Right));
+    }
     headers.push(("CPU%", Some(SortKey::Cpu), Alignment::Right));
+    if columns.rich {
+        headers.push(("GTT", None, Alignment::Right));
+        headers.push(("VRAM", None, Alignment::Right));
+        headers.push(("SWAP", None, Alignment::Right));
+    }
     if columns.gpu {
         headers.push(("GPU", None, Alignment::Right));
     }
@@ -996,12 +1047,23 @@ fn process_row(
         processes::fmt_kib(Some(row.mem_kb)),
         Alignment::Right,
     ));
+    if columns.rich {
+        cells.push(right(fmt_delta(row.rss_delta_kb), Alignment::Right));
+    }
     let cpu = fmt_cpu(row.cpu());
     cells.push(if row.cpu().is_some() {
         right(cpu, Alignment::Right)
     } else {
         Cell::from(Line::from(cpu).alignment(Alignment::Right)).style(dim)
     });
+    if columns.rich {
+        cells.push(right(processes::fmt_kib(row.gtt_kb()), Alignment::Right));
+        cells.push(right(processes::fmt_kib(row.vram_kb()), Alignment::Right));
+        cells.push(right(
+            processes::fmt_kib(Some(row.swap_kb)),
+            Alignment::Right,
+        ));
+    }
     if columns.gpu {
         let gpu = row
             .gpu_index()
@@ -1017,6 +1079,16 @@ fn process_row(
 
 fn right(text: String, align: Alignment) -> Cell<'static> {
     Cell::from(Line::from(text).alignment(align))
+}
+
+/// Signed resident-set change like the shared table's ΔRSS60 column.
+fn fmt_delta(delta: Option<i64>) -> String {
+    match delta {
+        None => "-".to_string(),
+        Some(0) => "0".to_string(),
+        Some(value) if value > 0 => format!("+{}", processes::fmt_kib(Some(value as u64))),
+        Some(value) => format!("-{}", processes::fmt_kib(Some((-value) as u64))),
+    }
 }
 
 /// PID and NAME cells for a row, accounting for the grouped view kinds: a
@@ -1367,6 +1439,34 @@ mod tests {
                 assert!(text.contains("MEMORY BAR"), "{w}x{h}");
                 assert!(text.contains("flash_serve-qwe"), "{w}x{h}");
             }
+        }
+    }
+
+    /// MEM card parity: dirty and /dev/shm belong with shared/cache/tmpfs.
+    #[test]
+    fn mem_card_reports_dirty_and_dev_shm() {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal
+            .draw(|frame| super::draw(frame, Rect::new(0, 0, 206, 56), &mut app))
+            .unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("dirty"), "{text}");
+        assert!(text.contains("/dev/shm"), "{text}");
+    }
+
+    /// The process table must not drop the numeric columns the other skins
+    /// show: SUM (renamed from MEM), ΔRSS60, GTT, VRAM, SWAP.
+    #[test]
+    fn process_table_carries_the_full_numeric_columns() {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(206, 56)).unwrap();
+        terminal
+            .draw(|frame| super::draw(frame, Rect::new(0, 0, 206, 56), &mut app))
+            .unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        for needle in ["SUM", "ΔRSS60", "GTT", "VRAM", "SWAP"] {
+            assert!(text.contains(needle), "missing {needle}: {text}");
         }
     }
 

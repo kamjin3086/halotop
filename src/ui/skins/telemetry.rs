@@ -209,7 +209,39 @@ fn draw_cpu_card(f: &mut Frame, area: Rect, app: &App) {
         ));
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let mut load = Line::from(Span::styled(
+    // Sensor tail like the compact skin: GHz, temperature, package power.
+    let sensors = app
+        .active_apps()
+        .find(|a| a.device_info.is_apu)
+        .and_then(|a| a.stat.sensors.as_ref());
+    let mut head: Vec<Span<'static>> = Vec::new();
+    if let Some(freq) = sensors
+        .and_then(|s| s.all_cpu_core_freq_info.iter().map(|c| c.cur).max())
+        .filter(|f| *f > 0)
+    {
+        head.push(Span::styled(
+            format!(" {:.2} GHz", f64::from(freq) / 1000.0),
+            Style::default().fg(app.theme.clock()),
+        ));
+    }
+    if let Some(tctl) = sensors.and_then(|s| s.tctl) {
+        head.push(Span::styled(
+            format!(" {}°C", tctl / 1000),
+            Style::default().fg(app.theme.temp().sample(0.6)),
+        ));
+    }
+    if let Some(watts) = sensors
+        .and_then(|s| s.average_power.as_ref())
+        .map(|power| power.value)
+    {
+        head.push(Span::styled(
+            format!(" {watts}W"),
+            Style::default().fg(app.theme.power()),
+        ));
+    }
+    let mut load = Line::default();
+    load.spans.extend(head);
+    load.spans.push(Span::styled(
         format!(" {}   ", app.mem.load_text()),
         Style::default().fg(app.theme.graph_text()),
     ));
@@ -367,10 +399,42 @@ fn draw_mem_gpu_card(f: &mut Frame, area: Rect, app: &App) {
         lines.push(swap);
     }
 
+    // Shared/tmpfs/PSI/swap-rate facts every other skin surfaces.
+    if inner.height >= 6 {
+        let m = &app.mem;
+        let mount = |label: &str, usage: Option<(u64, u64)>| match usage {
+            Some((used, _)) => format!("{label} {}", processes::fmt_kib(Some(used))),
+            None => format!("{label} -"),
+        };
+        let (swap_in, swap_out) = m.activity.swap_kbps.unwrap_or((0, 0));
+        lines.push(Line::from(Span::styled(
+            format!(
+                " shared {} · cache {} · dirty {} · {} · {}",
+                processes::fmt_kib(m.shared_kb),
+                processes::fmt_kib(m.cached_kb),
+                processes::fmt_kib(m.dirty_kb),
+                mount("tmpfs", m.activity.tmp),
+                mount("/dev/shm", m.activity.shm),
+            ),
+            label,
+        )));
+        lines.push(Line::from(Span::styled(
+            format!(
+                " PSI10 {} · in {}K/s · out {}K/s",
+                m.activity
+                    .psi10
+                    .map_or_else(|| "-".to_string(), |p| format!("{p:.2}%")),
+                swap_in,
+                swap_out
+            ),
+            label,
+        )));
+    }
+
     let gpu = active_gpu(app);
     match gpu {
         Some(device) => {
-            if inner.height > 5 {
+            if inner.height > 7 {
                 lines.push(Line::default());
             }
             lines.push(Line::from(Span::styled(
@@ -1046,6 +1110,17 @@ mod tests {
         let strip_row = row_text(buf, 206, 10);
         assert!(strip_row.contains("NPU · Test"), "{strip_row}");
         assert!(strip_row.contains("12%"), "{strip_row}");
+    }
+
+    /// The MEM & GPU card must carry the shared memory/tmpfs/PSI/swap-rate
+    /// facts the other skins surface, not just the RAM and SWAP bars.
+    #[test]
+    fn mem_card_reports_shared_tmpfs_psi_and_swap_traffic() {
+        let terminal = render(&mut fixture(), 206, 56);
+        let text = all_text(&terminal);
+        for needle in ["shared", "tmpfs", "/dev/shm", "PSI10", "K/s"] {
+            assert!(text.contains(needle), "missing {needle}: {text}");
+        }
     }
 
     #[test]
