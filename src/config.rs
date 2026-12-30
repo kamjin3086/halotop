@@ -5,6 +5,11 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Distinguishes concurrent savers' temporary files within one process;
+/// the process id separates them across processes.
+static SAVE_SERIAL: AtomicUsize = AtomicUsize::new(0);
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -115,7 +120,13 @@ impl CollapseState {
         }
 
         let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        let temporary_path = path.with_extension("json.tmp");
+        // A fixed temporary name would race: the first renamer removes the
+        // file the second one still tries to move.
+        let temporary_path = path.with_extension(format!(
+            "json.{}.{}.tmp",
+            std::process::id(),
+            SAVE_SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::write(&temporary_path, json)?;
         if let Err(error) = fs::rename(&temporary_path, path) {
             let _ = fs::remove_file(temporary_path);
@@ -240,5 +251,30 @@ mod tests {
         assert!(!path.with_extension("json.tmp").exists());
 
         std::fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn concurrent_saves_never_collide_on_the_temporary_path() {
+        let directory =
+            std::env::temp_dir().join(format!("halotop-save-race-{}", std::process::id()));
+        let path = directory.join("state.json");
+        // Absent on the first run of a fresh temp dir; NotFound is fine here.
+        let _ = std::fs::remove_dir_all(&directory);
+        let state = super::CollapseState::default();
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let state = state.clone();
+                std::thread::spawn(move || state.save_to(&path))
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().expect("join save thread").is_ok());
+        }
+        assert_eq!(
+            super::CollapseState::load_from(&path).expect("load after race"),
+            state
+        );
+        std::fs::remove_dir_all(&directory).expect("remove race directory");
     }
 }
