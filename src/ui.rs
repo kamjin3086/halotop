@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn picker_box_width_fits_the_longest_theme_name() {
         let longest = {
-            let mut app = test_app();
+            let app = test_app();
             app.themes
                 .iter()
                 .map(|name| name.as_str())
