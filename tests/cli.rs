@@ -104,17 +104,14 @@ fn print_json_is_machine_readable_and_schema_pinned() {
         serde_json::from_slice(&output.stdout).expect("stdout must be pure JSON");
     assert_eq!(value["schema_version"], 1);
     assert_eq!(value["tool"], env!("CARGO_PKG_NAME"));
-    assert!(
-        value["mem"]["used_bytes"].is_number(),
-        "bytes stay integers"
-    );
+    assert!(value["mem"]["used_bytes"].is_u64(), "bytes stay integers");
     assert!(value["cpu"]["load1"].is_number());
     assert!(value["procs_top"].is_number());
     let procs = value["processes"].as_array().expect("processes array");
     assert!(!procs.is_empty());
     for proc in procs {
         assert!(proc["pid"].is_number());
-        assert!(proc["rss_bytes"].is_number(), "byte fields stay integers");
+        assert!(proc["rss_bytes"].is_u64(), "byte fields stay integers");
         assert!(
             proc.get("detail").is_none(),
             "detail only appears with --detail"
