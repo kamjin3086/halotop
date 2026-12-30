@@ -110,7 +110,7 @@ and has a higher floor.
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/halotop \
-  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.2/halotop
+  https://github.com/kamjin3086/halotop/releases/download/v0.2.6-halotop.3/halotop
 sudo chmod 755 /usr/local/bin/halotop
 ```
 
