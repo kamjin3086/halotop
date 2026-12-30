@@ -1,5 +1,5 @@
 //! Classic strategy: the original stacked full-width dashboard. One bordered
-//! box per section between the legacy `amdtop N device(s) UTC` header and key
+//! box per section between the legacy `halotop N device(s) UTC` header and key
 //! hints. The CPU box draws the classic 4-column core grid, the GPU box a
 //! classic identity/metrics expansion, and NPU/PROCESSES delegate to the
 //! shared drawers.
@@ -719,7 +719,7 @@ fn fmt_bytes(bytes: u64) -> String {
 fn draw_header(f: &mut Frame, area: Rect, app: &App) {
     let line = Line::from(vec![
         Span::styled(
-            " amdtop ",
+            format!(" {} ", env!("CARGO_PKG_NAME")),
             Style::default()
                 .fg(app.theme.hi_fg())
                 .add_modifier(Modifier::BOLD),
@@ -835,7 +835,7 @@ mod tests {
         app.has_npu = false;
         app.npu_info = None;
         app.collapse = crate::config::CollapseState::default();
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
         app.cpu_model = "Test CPU".to_string();
         app.cpu.tick();
         for id in app.cpu.cores.iter().map(|core| core.id).collect::<Vec<_>>() {
@@ -965,7 +965,7 @@ mod tests {
         let mut app = test_app();
         let buffer = render(&mut app, 80, 24);
         let row = |y: u16| row_at(&buffer, 80, y);
-        assert!(row(0).contains("amdtop"), "{}", row(0));
+        assert!(row(0).contains(env!("CARGO_PKG_NAME")), "{}", row(0));
         assert!(row(0).contains("device"), "{}", row(0));
         assert!(row(0).contains("UTC"), "{}", row(0));
         assert!(row(2).contains("CPU"), "{}", row(2));
@@ -998,7 +998,7 @@ mod tests {
             let mut app = test_app();
             let buffer = render(&mut app, width, height);
             let row = |y: u16| row_at(&buffer, width, y);
-            assert!(row(0).contains("amdtop"), "{width}x{height}");
+            assert!(row(0).contains(env!("CARGO_PKG_NAME")), "{width}x{height}");
             assert!(row(1).contains("CPU"), "{width}x{height}");
             assert!(row(height - 1).contains("quit"), "{width}x{height}");
             assert!(row(height - 1).contains("skin"), "{width}x{height}");

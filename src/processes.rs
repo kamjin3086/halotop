@@ -1326,7 +1326,7 @@ Threads:\t37
     fn detail_collects_command_line_unit_io_and_age() {
         use std::os::unix::fs::symlink;
 
-        let root = std::env::temp_dir().join(format!("amdtop-detail-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("halotop-detail-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let pid_dir = root.join("123");
         fs::create_dir_all(pid_dir.join("fd")).unwrap();
@@ -1387,7 +1387,7 @@ Threads:\t37
 
     #[test]
     fn kernel_thread_detail_falls_back_to_a_bracketed_name() {
-        let root = std::env::temp_dir().join(format!("amdtop-detail-k{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("halotop-detail-k{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let pid_dir = root.join("42");
         fs::create_dir_all(&pid_dir).unwrap();
@@ -1408,7 +1408,7 @@ Threads:\t37
 
     #[test]
     fn collect_from_reads_every_pid_directory() {
-        let root = std::env::temp_dir().join(format!("amdtop-procs-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("halotop-procs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for (pid, name, rss, swap) in [(100, "a", 10, 0), (200, "b", 20, 30)] {
             let dir = root.join(pid.to_string());
@@ -1542,7 +1542,7 @@ Threads:\t37
 
     #[test]
     fn collect_from_reports_cpu_for_processes_without_a_gpu_context() {
-        let root = std::env::temp_dir().join(format!("amdtop-cpu-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("halotop-cpu-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for (pid, name) in [(100, "chrome"), (200, "llama-server")] {
             let dir = root.join(pid.to_string());
@@ -1714,7 +1714,7 @@ Threads:\t37
     #[test]
     fn collect_from_attaches_start_ticks_and_command_only_when_requested() {
         let root =
-            std::env::temp_dir().join(format!("amdtop-process-trends-{}", std::process::id()));
+            std::env::temp_dir().join(format!("halotop-process-trends-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("42")).unwrap();
         fs::create_dir_all(root.join("43")).unwrap();

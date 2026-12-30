@@ -1,14 +1,14 @@
-# amdtop — unified-memory fork
+# halotop — Strix Halo unified-memory fork of amdtop
 
 > A personal fork of [lhl/amdtop](https://github.com/lhl/amdtop), based on
 > v0.2.6 (`0f66724`). Published at
-> [kamjin3086/amdtop](https://github.com/kamjin3086/amdtop), default branch
-> `feat/process-sort`. **Not intended for upstream submission.**
+> [kamjin3086/halotop](https://github.com/kamjin3086/halotop), default branch
+> `main`. **Not intended for upstream submission.**
 >
 > Everything below the divider is the upstream README, kept verbatim. Only the
 > section above it describes this fork.
 
-![amdtop fork on a Strix Halo APU: the process table sorted by TOTAL with a root container process at 82.8G, and the detail pane open underneath showing its command line, docker unit and io counters](docs/screenshot-fork.png)
+![halotop on a Strix Halo APU: the process table sorted by TOTAL with a root container process at 82.8G, and the detail pane open underneath showing its command line, docker unit and io counters](docs/screenshot-fork.png)
 
 *PROCESSES sorted by `TOTAL` (`MEM + SWAP + VRAM + GTT`) on a Ryzen AI MAX+ 395,
 running as root. The leader is a model server owned by root inside a container:
@@ -40,7 +40,7 @@ rest of amdtop works.
 | **`SWAP` column** | `VmSwap` from `/proc/<pid>/status`. Swapped-out pages still occupy physical RAM inside zram, which is why a heavy process can look tiny in a resident-only view. |
 | **Column-cursor sorting** | `←`/`→` walk the sortable columns and sort the focused one biggest-first; the cursor cycles, and from the unsorted view it enters at the combined sum. `Esc` clears. The active column is drawn as an inverted header cell with a `▼`. |
 | **Detail pane** | `d` (or `Esc`) toggles a full-width pane under the table for the selected process: command line (wrapping to a second row), executable, cwd, state/uid/threads/ppid/uptime/fds, `RSS`/`PSS`/`HWM`/`SWAP`/`VmSize`, io counters, and the owning systemd unit or container scope with the command that manages it. GPU numbers are not repeated — the selected row already shows them. |
-| **Graceful stop** | `x` opens a small confirmation dialog and sends **SIGTERM only**. Init (PID 1), amdtop itself and other users' processes are refused up front; the dialog warns when the target belongs to a supervised unit whose restart policy may bring it back. amdtop never calls `systemctl`/`docker`: those force-kill after their own timeout, which would break the "ask, never force" contract. |
+| **Graceful stop** | `x` opens a small confirmation dialog and sends **SIGTERM only**. Init (PID 1), halotop itself and other users' processes are refused up front; the dialog warns when the target belongs to a supervised unit whose restart policy may bring it back. halotop never calls `systemctl`/`docker`: those force-kill after their own timeout, which would break the "ask, never force" contract. |
 | **Load dashboard** | At 120 columns or more on a single-GPU host, CPU and core history stay together, with memory and GPU alongside. Smaller windows stack them and prioritize the process table over core charts. The idle NPU uses a single line unless explicitly expanded. |
 | **Memory pressure** | Available RAM, shared memory, cache, dirty pages, tmpfs usage, swap-in/out rates and 10-second memory pressure. |
 | **CPU attribution** | `RSS` and `CPU%` stay together even at 80 columns. New profiles rank by combined allocations. Existing saved sort and filter choices still apply. |
@@ -71,14 +71,14 @@ the hidden `r` device refresh) are unchanged; only `Esc` became multi-stage.
 
 ## One-shot snapshot for scripts
 
-`amdtop --print` samples once (about a second) and prints a compact
+`halotop --print` samples once (about a second) and prints a compact
 line-oriented `key: value` overview — CPU, memory, tmpfs, swap, GPU, NPU and
 the top processes by combined sum — then exits, which makes it easy for
 scripts and AI agents to read host resource state. `--print --detail` extends
 each of the top 20 processes with PSS, systemd unit and command line.
 
 ```text
-amdtop 0.2.6 | 12-30 03:09:29 UTC
+halotop 0.2.6 | 12-30 03:09:29 UTC
 cpu: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S | load 5.11 2.63 2.14 | 6.6% idle 93.4% | 5.09 GHz 81°C 95W
 mem: used 80.0G/124.9G 64% | avail 44.9G | shared 2.2G cache 60.3G dirty 187M
 tmpfs: /tmp 6.0G/62.5G | /dev/shm 257M/62.5G | psi10 0.26%
@@ -95,8 +95,8 @@ Do **not** use `cargo install amdtop` — that installs the upstream release
 without any of the above.
 
 ```sh
-git clone https://github.com/kamjin3086/amdtop.git
-cd amdtop
+git clone https://github.com/kamjin3086/halotop.git
+cd halotop
 ./install.sh
 ```
 
@@ -104,27 +104,27 @@ cd amdtop
 into `/usr/local/bin` so that **both** of these work out of the box:
 
 ```sh
-amdtop          # as your user
-sudo amdtop     # to attribute root/container GPU memory
+halotop          # as your user
+sudo halotop     # to attribute root/container GPU memory
 ```
 
 The link is the point: `sudo` replaces `PATH` with the sudoers `secure_path`
 (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:…`), which does not
-contain `~/.cargo/bin`. Without a copy or link inside that path, `sudo amdtop`
-fails with `command not found` even though `amdtop` itself works.
+contain `~/.cargo/bin`. Without a copy or link inside that path, `sudo halotop`
+fails with `command not found` even though `halotop` itself works.
 
 | Command | Result |
 |---|---|
-| `./install.sh` | `~/.cargo/bin/amdtop` + symlink in `/usr/local/bin` (recommended) |
+| `./install.sh` | `~/.cargo/bin/halotop` + symlink in `/usr/local/bin` (recommended) |
 | `./install.sh --system` | installs only into `/usr/local/bin` |
-| `./install.sh --no-symlink` | keeps `~/.cargo/bin` only; run as root with `sudo ~/.cargo/bin/amdtop` |
-| `sudo rm /usr/local/bin/amdtop` | undoes the link |
+| `./install.sh --no-symlink` | keeps `~/.cargo/bin` only; run as root with `sudo ~/.cargo/bin/halotop` |
+| `sudo rm /usr/local/bin/halotop` | undoes the link |
 
-Already installed and `sudo amdtop` says `command not found`? You only missed
+Already installed and `sudo halotop` says `command not found`? You only missed
 the link:
 
 ```sh
-sudo ln -sf "$HOME/.cargo/bin/amdtop" /usr/local/bin/amdtop
+sudo ln -sf "$HOME/.cargo/bin/halotop" /usr/local/bin/halotop
 ```
 
 Manual equivalents, if you prefer not to run a script:
@@ -132,11 +132,11 @@ Manual equivalents, if you prefer not to run a script:
 ```sh
 # per-user plus the system-wide link
 cargo install --path . --force
-sudo ln -sf "$HOME/.cargo/bin/amdtop" /usr/local/bin/amdtop
+sudo ln -sf "$HOME/.cargo/bin/halotop" /usr/local/bin/halotop
 
 # or system-wide
 cargo build --release
-sudo install -Dm755 target/release/amdtop /usr/local/bin/amdtop
+sudo install -Dm755 target/release/halotop /usr/local/bin/halotop
 ```
 
 Build prerequisites are the same as upstream: Rust 1.88 or newer and the
@@ -144,9 +144,8 @@ Build prerequisites are the same as upstream: Rust 1.88 or newer and the
 Debian/Ubuntu, `libdrm` on Arch), plus an AMD GPU/APU running the `amdgpu`
 kernel driver.
 
-Installing replaces the `amdtop` binary in `~/.cargo/bin`. To go back to the
-stock release later, run `cargo install amdtop --force` (and
-`sudo rm /usr/local/bin/amdtop` to drop the link).
+The fork installs as `halotop`, so upstream `amdtop` (crates.io/AUR) stays
+installed side by side; `sudo rm /usr/local/bin/halotop` drops the link.
 
 ## Reading the dashboard
 

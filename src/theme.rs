@@ -1,7 +1,7 @@
-//! Native amdtop theme loading, semantic color roles, and gradient sampling.
+//! Native halotop theme loading, semantic color roles, and gradient sampling.
 //!
-//! Themes use amdtop's versioned TOML format and are loaded from native
-//! amdtop directories. A bundled registry guarantees that the default theme
+//! Themes use halotop's versioned TOML format and are loaded from native
+//! halotop directories. A bundled registry guarantees that the default theme
 //! and the shipped theme collection are available without btop or loose data
 //! files installed on the system.
 
@@ -631,13 +631,13 @@ fn theme_dirs() -> Vec<PathBuf> {
 fn theme_dirs_from(xdg_config: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
     let mut directories = Vec::with_capacity(4);
     if let Some(xdg_config) = xdg_config.filter(|path| path.is_absolute()) {
-        directories.push(xdg_config.join("amdtop/themes"));
+        directories.push(xdg_config.join("halotop/themes"));
     }
     if let Some(home) = home {
-        directories.push(home.join(".config/amdtop/themes"));
+        directories.push(home.join(".config/halotop/themes"));
     }
-    directories.push(PathBuf::from("/usr/local/share/amdtop/themes"));
-    directories.push(PathBuf::from("/usr/share/amdtop/themes"));
+    directories.push(PathBuf::from("/usr/local/share/halotop/themes"));
+    directories.push(PathBuf::from("/usr/share/halotop/themes"));
     directories
 }
 
@@ -691,7 +691,7 @@ stops = [
 
     fn temp_theme_dir() -> PathBuf {
         let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("amdtop-theme-{}-{id}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("halotop-theme-{}-{id}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
     }
@@ -798,7 +798,7 @@ stops = [
 
     #[test]
     fn missing_theme_falls_back_to_embedded_default() {
-        let theme = Theme::load_from("__amdtop_missing_theme__", &[]);
+        let theme = Theme::load_from("__halotop_missing_theme__", &[]);
         assert_eq!(theme.main_fg(), Color::Rgb(0xcf, 0xc9, 0xc2));
     }
 
@@ -882,12 +882,12 @@ stops = [
     #[test]
     fn native_theme_search_paths_follow_xdg_conventions() {
         let paths = theme_dirs_from(Some(Path::new("/tmp/xdg")), Some(Path::new("/home/test")));
-        assert_eq!(paths[0], Path::new("/tmp/xdg/amdtop/themes"));
-        assert_eq!(paths[1], Path::new("/home/test/.config/amdtop/themes"));
-        assert_eq!(paths[2], Path::new("/usr/local/share/amdtop/themes"));
-        assert_eq!(paths[3], Path::new("/usr/share/amdtop/themes"));
+        assert_eq!(paths[0], Path::new("/tmp/xdg/halotop/themes"));
+        assert_eq!(paths[1], Path::new("/home/test/.config/halotop/themes"));
+        assert_eq!(paths[2], Path::new("/usr/local/share/halotop/themes"));
+        assert_eq!(paths[3], Path::new("/usr/share/halotop/themes"));
 
         let relative = theme_dirs_from(Some(Path::new("relative")), Some(Path::new("/home/test")));
-        assert_eq!(relative[0], Path::new("/home/test/.config/amdtop/themes"));
+        assert_eq!(relative[0], Path::new("/home/test/.config/halotop/themes"));
     }
 }

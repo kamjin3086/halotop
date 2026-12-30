@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture amdtop in a pseudo-terminal and render docs/screenshot.png."""
+"""Capture halotop in a pseudo-terminal and render docs/screenshot.png."""
 
 from __future__ import annotations
 
@@ -376,7 +376,7 @@ def capture_terminal(
 
     if child_status is not None and os.waitstatus_to_exitcode(child_status) != 0:
         raise RuntimeError(
-            f"amdtop exited with status {os.waitstatus_to_exitcode(child_status)}"
+            f"halotop exited with status {os.waitstatus_to_exitcode(child_status)}"
         )
 
     if args.require_text and candidate is None:
@@ -387,7 +387,7 @@ def capture_terminal(
 
     snapshot = candidate or copy_screen(screen, args.columns, args.rows)
     text = snapshot_text(snapshot)
-    for expected in ("amdtop", "PROCESSES"):
+    for expected in ("halotop", "PROCESSES"):
         if expected not in text:
             raise RuntimeError(
                 f"captured terminal does not contain expected text {expected!r}"
@@ -454,7 +454,7 @@ def render_snapshot(
 def write_capture_state(
     config_home: Path, theme: str, block_style: int, skin: str
 ) -> None:
-    state_path = config_home / "amdtop/state.json"
+    state_path = config_home / "halotop/state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(
         json.dumps(
@@ -496,14 +496,14 @@ def positive_float(value: str) -> float:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Capture amdtop in a pseudo-terminal and render a configurable PNG screenshot.",
+        description="Capture halotop in a pseudo-terminal and render a configurable PNG screenshot.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--output", type=Path, default=Path("docs/screenshot.png"))
     parser.add_argument(
         "--binary",
         type=Path,
-        help="executable to capture; defaults to TARGET_DIR/debug/amdtop",
+        help="executable to capture; defaults to TARGET_DIR/debug/halotop",
     )
     parser.add_argument(
         "--target-dir",
@@ -585,18 +585,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--theme",
         default="tokyo-night",
-        help="amdtop theme stored in the isolated capture state",
+        help="halotop theme stored in the isolated capture state",
     )
     parser.add_argument(
         "--skin",
         default="",
-        help="amdtop skin strategy stored in the capture state; empty keeps the app default",
+        help="halotop skin strategy stored in the capture state; empty keeps the app default",
     )
     parser.add_argument(
         "--block-style",
         type=nonnegative_int,
         default=0,
-        help="amdtop gauge block-style index",
+        help="halotop gauge block-style index",
     )
     parser.add_argument(
         "--dump-text",
@@ -639,7 +639,7 @@ def main() -> int:
 
     pyte, Image, ImageDraw, ImageFont = load_render_dependencies()
     target_dir = resolve_path(args.target_dir)
-    binary = resolve_path(args.binary) if args.binary else target_dir / "debug/amdtop"
+    binary = resolve_path(args.binary) if args.binary else target_dir / "debug/halotop"
     output = resolve_path(args.output)
     dump_text = resolve_path(args.dump_text) if args.dump_text else None
 
@@ -647,7 +647,7 @@ def main() -> int:
         # A package-only clean in a dedicated target directory prevents another
         # Cargo profile or an old binary from leaking into the documentation.
         subprocess.run(
-            ["cargo", "clean", "--target-dir", str(target_dir), "--package", "amdtop"],
+            ["cargo", "clean", "--target-dir", str(target_dir), "--package", "halotop"],
             cwd=REPO_ROOT,
             check=True,
         )
@@ -657,7 +657,7 @@ def main() -> int:
                 "build",
                 "--locked",
                 "--bin",
-                "amdtop",
+                "halotop",
                 "--target-dir",
                 str(target_dir),
             ],
@@ -665,7 +665,7 @@ def main() -> int:
             check=True,
         )
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        parser.error(f"amdtop binary is not executable: {binary}")
+        parser.error(f"halotop binary is not executable: {binary}")
 
     normal_font_path = resolve_font(args.font)
     if args.bold_font:
@@ -685,7 +685,7 @@ def main() -> int:
 
     loaders: list[subprocess.Popen[bytes]] = []
     with tempfile.TemporaryDirectory(
-        prefix="amdtop-screenshot-"
+        prefix="halotop-screenshot-"
     ) as temporary_directory:
         config_home = Path(temporary_directory)
         write_capture_state(config_home, args.theme, args.block_style, args.skin)

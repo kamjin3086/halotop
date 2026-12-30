@@ -32,7 +32,10 @@ pub(super) fn draw_header(f: &mut Frame, area: Rect, app: &App) {
         .fg(app.theme.hi_fg())
         .add_modifier(Modifier::BOLD);
     let text = Style::default().fg(app.theme.graph_text());
-    let mut line = Line::from(Span::styled(" amdtop  ", accent));
+    let mut line = Line::from(Span::styled(
+        format!(" {}  ", env!("CARGO_PKG_NAME")),
+        accent,
+    ));
     line.spans
         .push(Span::styled(format!("{}  ", app.skin_name()), text));
     if app.paused {
@@ -220,7 +223,7 @@ mod tests {
     fn footer_is_untinted_with_colored_keys_and_dim_labels() {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         let mut app = App::init();
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
 
         terminal
             .draw(|frame| super::draw_footer(frame, ratatui::layout::Rect::new(0, 0, 120, 1), &app))

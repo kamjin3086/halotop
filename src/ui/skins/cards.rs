@@ -1370,7 +1370,7 @@ mod tests {
         app.has_npu = false;
         app.npu_info = None;
         app.collapse = crate::config::CollapseState::default();
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
         app.cpu_model = "Test CPU".to_string();
         app.cpu.tick();
         for (index, core) in app.cpu.cores.iter_mut().enumerate() {
@@ -1428,7 +1428,7 @@ mod tests {
                 .draw(|frame| super::draw(frame, area, &mut app))
                 .unwrap();
             let text = buffer_text(terminal.backend().buffer());
-            assert!(text.contains("amdtop"), "{w}x{h}");
+            assert!(text.contains(env!("CARGO_PKG_NAME")), "{w}x{h}");
             assert!(text.contains("CPU"), "{w}x{h}");
             assert!(text.contains("MEM"), "{w}x{h}");
             assert!(text.contains("GPU"), "{w}x{h}");

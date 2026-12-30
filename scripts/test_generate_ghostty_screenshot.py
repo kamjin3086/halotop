@@ -29,9 +29,9 @@ class GhosttyScreenshotTests(unittest.TestCase):
     def test_window_selection_requires_the_unique_title(self):
         windows = [
             {"id": 1, "title": "other"},
-            {"id": 2, "title": "amdtop-capture"},
+            {"id": 2, "title": "halotop-capture"},
         ]
-        self.assertEqual(select_window(windows, "amdtop-capture"), windows[1])
+        self.assertEqual(select_window(windows, "halotop-capture"), windows[1])
         self.assertIsNone(select_window(windows, "missing"))
 
 

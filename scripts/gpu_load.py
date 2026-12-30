@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded, sweeping ROCm GPU load for amdtop screenshot captures."""
+"""Bounded, sweeping ROCm GPU load for halotop screenshot captures."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def duty_cycle(elapsed: float, phase_seconds: float, levels: Sequence[float]) ->
 
 
 def set_process_name(name: str) -> None:
-    """Set Linux's short process name so amdtop labels the workload clearly."""
+    """Set Linux's short process name so halotop labels the workload clearly."""
     libc = ctypes.CDLL(None)
     pr_set_name = 15
     libc.prctl(pr_set_name, name.encode()[:15], 0, 0, 0)
@@ -61,7 +61,7 @@ def main() -> int:
     if not torch.cuda.is_available():
         raise SystemExit("PyTorch reports no ROCm/CUDA device")
 
-    set_process_name("amdtop-gpu-load")
+    set_process_name("halotop-gpu-load")
     device = torch.device("cuda")
     dtype = torch.bfloat16
     torch.manual_seed(0)

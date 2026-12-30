@@ -898,7 +898,7 @@ mod tests {
         app.has_npu = false;
         app.npu_info = None;
         app.collapse = crate::config::CollapseState::default();
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
         app.cpu_model = "Test CPU".to_string();
         app.cpu.tick();
         for (index, core) in app.cpu.cores.iter_mut().enumerate() {
@@ -947,7 +947,7 @@ mod tests {
                 .unwrap();
             let buf = terminal.backend().buffer();
             let text = buffer_text(buf);
-            assert!(text.contains("amdtop"), "{w}x{h}");
+            assert!(text.contains(env!("CARGO_PKG_NAME")), "{w}x{h}");
             assert!(text.contains("PROCESSES"), "{w}x{h}");
             assert!(text.contains("q quit"), "{w}x{h}");
             // Both cards share row 1 and the table starts right below the band.

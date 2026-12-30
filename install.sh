@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Install this fork so that both `amdtop` and `sudo amdtop` work.
+# Install this fork so that both `halotop` and `sudo halotop` work.
 #
 # Why the symlink: `sudo` replaces PATH with the sudoers `secure_path`
 # (/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:...), which does not
 # include ~/.cargo/bin. Without a copy or link inside that path,
-# `sudo amdtop` fails with "command not found" even though `amdtop` works.
+# `sudo halotop` fails with "command not found" even though `halotop` works.
 #
 # Usage:
 #   ./install.sh               install to ~/.cargo/bin + symlink /usr/local/bin
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_NAME="amdtop"
+BIN_NAME="halotop"
 SYSTEM_PATH="/usr/local/bin/${BIN_NAME}"
 MODE="user"
 
@@ -62,8 +62,8 @@ case "$MODE" in
         sudo install -Dm755 "target/release/${BIN_NAME}" "$SYSTEM_PATH"
         echo
         echo "installed: ${SYSTEM_PATH}"
-        echo "  amdtop        works"
-        echo "  sudo amdtop   works"
+        echo "  halotop        works"
+        echo "  sudo halotop   works"
         ;;
     user|user-no-symlink)
         echo "==> installing to ~/.cargo/bin (builds as your user)"
@@ -81,17 +81,17 @@ case "$MODE" in
         echo "==> linking ${SYSTEM_PATH} -> ${user_bin}"
         if [ -e "$SYSTEM_PATH" ] && [ ! -L "$SYSTEM_PATH" ]; then
             echo "warning: ${SYSTEM_PATH} already exists and is not a symlink; leaving it alone" >&2
-            echo "         run amdtop as root with: sudo ${user_bin}" >&2
+            echo "         run halotop as root with: sudo ${user_bin}" >&2
             exit 0
         fi
         if command -v sudo >/dev/null 2>&1 && sudo ln -sf "$user_bin" "$SYSTEM_PATH"; then
             echo
             echo "installed and linked:"
-            echo "  amdtop        works"
-            echo "  sudo amdtop   works"
+            echo "  halotop        works"
+            echo "  sudo halotop   works"
         else
-            echo "warning: could not create ${SYSTEM_PATH}; \`sudo amdtop\` will not work" >&2
-            echo "         create it yourself, or run amdtop as root with:" >&2
+            echo "warning: could not create ${SYSTEM_PATH}; \`sudo halotop\` will not work" >&2
+            echo "         create it yourself, or run halotop as root with:" >&2
             echo "           sudo ln -sf \"${user_bin}\" ${SYSTEM_PATH}" >&2
             echo "           sudo ${user_bin}" >&2
         fi

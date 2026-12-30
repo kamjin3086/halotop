@@ -15,7 +15,8 @@ pub fn render(app: &App, detail: bool) -> String {
     let mut out: Vec<String> = Vec::new();
     let (mo, d, hh, mm, ss) = unix_utc(epoch_secs());
     out.push(format!(
-        "amdtop {} | {mo:02}-{d:02} {hh:02}:{mm:02}:{ss:02} UTC",
+        "{} {} | {mo:02}-{d:02} {hh:02}:{mm:02}:{ss:02} UTC",
+        env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION")
     ));
     out.push(cpu_line(app));
@@ -315,7 +316,7 @@ mod tests {
         app.gpus.clear();
         app.has_npu = false;
         app.npu_info = None;
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
         app.cpu_model = "Test CPU".to_string();
         app.cpu.tick();
         app.mem.mem_total_kb = 32 << 20;

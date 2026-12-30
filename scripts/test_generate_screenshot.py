@@ -55,7 +55,7 @@ class ScreenshotHelperTests(unittest.TestCase):
         self.assertEqual(args.skin, "")
         with tempfile.TemporaryDirectory() as tmp:
             write_capture_state(Path(tmp), "violet-alert", 0, "signal")
-            state = json.loads((Path(tmp) / "amdtop" / "state.json").read_text())
+            state = json.loads((Path(tmp) / "halotop" / "state.json").read_text())
         self.assertEqual(state["theme"], "violet-alert")
         self.assertEqual(state["skin"], "signal")
 

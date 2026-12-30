@@ -973,7 +973,7 @@ mod tests {
         app.has_npu = false;
         app.npu_info = None;
         app.collapse = crate::config::CollapseState::default();
-        app.theme = crate::theme::Theme::load("__amdtop_test_missing_theme__");
+        app.theme = crate::theme::Theme::load("__halotop_test_missing_theme__");
         app.cpu_model = "Test CPU".to_string();
         app.cpu.tick();
         for (index, core) in app.cpu.cores.iter_mut().enumerate() {

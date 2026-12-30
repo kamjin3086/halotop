@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn gauge_reserves_the_requested_width() {
-        let theme = Theme::load("__amdtop_test_missing_theme__");
+        let theme = Theme::load("__halotop_test_missing_theme__");
         let line = bar(
             Bar::new("GPU", Some(50.0), 32, Kind::Gpu).with_value("1G / 2G", 8),
             &theme,
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn gauge_clamps_percentages_and_displays_missing_values() {
-        let theme = Theme::load("__amdtop_test_missing_theme__");
+        let theme = Theme::load("__halotop_test_missing_theme__");
         let over = bar(
             Bar::new("GPU", Some(150.0), 16, Kind::Gpu),
             &theme,

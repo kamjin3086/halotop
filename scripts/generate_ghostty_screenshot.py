@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture amdtop through the real Ghostty+niri rendering path."""
+"""Capture halotop through the real Ghostty+niri rendering path."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def descendants(pid: int) -> list[int]:
     return found
 
 
-def wait_for_amdtop(ghostty_pid: int, binary: Path, timeout: float = 10.0) -> tuple[int, Path]:
+def wait_for_halotop(ghostty_pid: int, binary: Path, timeout: float = 10.0) -> tuple[int, Path]:
     expected = str(binary)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -119,7 +119,7 @@ def wait_for_amdtop(ghostty_pid: int, binary: Path, timeout: float = 10.0) -> tu
             if expected in command and str(tty).startswith("/dev/pts/"):
                 return pid, tty
         time.sleep(0.1)
-    raise RuntimeError("amdtop did not start under Ghostty")
+    raise RuntimeError("halotop did not start under Ghostty")
 
 
 def tty_grid(tty: Path) -> tuple[int, int]:
@@ -193,7 +193,7 @@ def main() -> int:
         command_path("mamba")
 
     target_dir = args.target_dir.resolve()
-    binary = args.binary.resolve() if args.binary else target_dir / "debug/amdtop"
+    binary = args.binary.resolve() if args.binary else target_dir / "debug/halotop"
     if not args.no_build:
         subprocess.run(
             [
@@ -201,7 +201,7 @@ def main() -> int:
                 "build",
                 "--locked",
                 "--bin",
-                "amdtop",
+                "halotop",
                 "--target-dir",
                 str(target_dir),
             ],
@@ -209,7 +209,7 @@ def main() -> int:
             check=True,
         )
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise SystemExit(f"amdtop binary is not executable: {binary}")
+        raise SystemExit(f"halotop binary is not executable: {binary}")
 
     allowed_cores = sorted(os.sched_getaffinity(0))
     load_cores = parse_cpu_cores(args.cpu_load_cores, allowed_cores, args.cpu_load_workers)
@@ -222,9 +222,9 @@ def main() -> int:
     app_pid: int | None = None
     window_id: int | None = None
 
-    with tempfile.TemporaryDirectory(prefix="amdtop-ghostty-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="halotop-ghostty-") as temporary:
         temporary_path = Path(temporary)
-        state_path = temporary_path / "amdtop/state.json"
+        state_path = temporary_path / "halotop/state.json"
         state_path.parent.mkdir(parents=True)
         state_path.write_text(
             json.dumps(
@@ -238,7 +238,7 @@ def main() -> int:
                 }
             )
         )
-        title = f"amdtop-screenshot-{os.getpid()}"
+        title = f"halotop-screenshot-{os.getpid()}"
         temporary_png = output.with_name(f".{output.name}.{os.getpid()}.tmp")
         temporary_png.unlink(missing_ok=True)
         ghostty_log = temporary_path / "ghostty.log"
@@ -302,7 +302,7 @@ def main() -> int:
             window_id = int(window["id"])
             niri_action("toggle-window-floating", "--id", str(window_id))
             time.sleep(0.5)
-            app_pid, tty = wait_for_amdtop(ghostty.pid, binary)
+            app_pid, tty = wait_for_halotop(ghostty.pid, binary)
 
             for _ in range(4):
                 columns, rows = tty_grid(tty)
@@ -351,7 +351,7 @@ def main() -> int:
             os.kill(app_pid, signal.SIGTERM)
             app_pid = None
             if not wait_for_exit(ghostty, 5):
-                raise RuntimeError("Ghostty did not exit after amdtop terminated")
+                raise RuntimeError("Ghostty did not exit after halotop terminated")
             ghostty = None
             window_id = None
         finally:

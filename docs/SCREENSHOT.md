@@ -36,10 +36,10 @@ The generator launches a dedicated undecorated Ghostty window, asks niri to
 float it, reads the child PTY's real dimensions, and resizes proportionally
 until the requested grid is exact. It then captures that specific window by ID.
 
-Every run uses a unique temporary `XDG_CONFIG_HOME`, with all amdtop sections
+Every run uses a unique temporary `XDG_CONFIG_HOME`, with all halotop sections
 expanded. Before capture, the script verifies the state still has every section
 expanded and the requested theme selected. After niri finishes writing the PNG,
-the script terminates amdtop and waits for Ghostty to close naturally. Direct
+the script terminates halotop and waits for Ghostty to close naturally. Direct
 window closure is only an error-cleanup fallback, avoiding Ghostty's warning
 about killing a running process.
 
@@ -49,7 +49,7 @@ Run on the Arch/niri workstation used for release screenshots. Required tools:
 
 - `ghostty` and `niri` on an active niri Wayland session;
 - `JetBrainsMono Nerd Font Mono`;
-- Rust/Cargo plus amdtop's normal native build dependencies;
+- Rust/Cargo plus halotop's normal native build dependencies;
 - `mamba` environment `therock` with ROCm-enabled PyTorch for the synthetic GPU
   sweep.
 
@@ -74,7 +74,7 @@ From the repository root:
 python3 scripts/generate_ghostty_screenshot.py
 ```
 
-The generator builds `target/screenshot/debug/amdtop` with `Cargo.lock`, starts
+The generator builds `target/screenshot/debug/halotop` with `Cargo.lock`, starts
 bounded CPU and GPU workloads, captures the mature window, replaces
 `docs/screenshot.png` atomically, and cleans up every child process.
 
@@ -85,17 +85,17 @@ Useful development variants:
 python3 scripts/generate_ghostty_screenshot.py \
   --no-build \
   --capture-seconds 8 \
-  --output /tmp/amdtop-preview.png
+  --output /tmp/halotop-preview.png
 
 # Inspect natural system activity without the synthetic GPU sweep.
 python3 scripts/generate_ghostty_screenshot.py \
   --no-gpu-load \
   --cpu-load-cores none \
-  --output /tmp/amdtop-idle.png
+  --output /tmp/halotop-idle.png
 ```
 
 The deterministic GPU workload is `scripts/gpu_load.py`. It sets its Linux
-process name to `amdtop-gpu-load`, allocates bounded BF16 matrices, and repeats
+process name to `halotop-gpu-load`, allocates bounded BF16 matrices, and repeats
 20/45/70/100% duty phases. The sweep is intended to leave a multicolor GPU
 Braille history rather than a flat full-utilization graph. It has a hard runtime
 and is always terminated during generator cleanup.
@@ -107,7 +107,7 @@ The main controls are:
 
 - `--columns` / `--rows`: required terminal grid;
 - `--font-family` / `--font-size`: Ghostty font selection;
-- `--theme` / `--block-style`: isolated amdtop state;
+- `--theme` / `--block-style`: isolated halotop state;
 - `--capture-seconds`: history maturity;
 - `--cpu-load-cores` / `--cpu-load-workers`: deterministic CPU activity;
 - `--gpu-load` / `--no-gpu-load`, `--gpu-load-env`, and
@@ -121,20 +121,20 @@ For development outside Ghostty+niri, install the pinned Pillow/pyte
 requirements in a disposable environment:
 
 ```sh
-python3 -m venv /tmp/amdtop-screenshot-venv
-/tmp/amdtop-screenshot-venv/bin/python -m pip install \
+python3 -m venv /tmp/halotop-screenshot-venv
+/tmp/halotop-screenshot-venv/bin/python -m pip install \
   --requirement scripts/requirements-screenshot.txt
 ```
 
 Then use the legacy renderer for a text dump or approximate preview:
 
 ```sh
-/tmp/amdtop-screenshot-venv/bin/python \
+/tmp/halotop-screenshot-venv/bin/python \
   scripts/generate_screenshot.py \
   --columns 120 \
   --rows 48 \
-  --output /tmp/amdtop-portable.png \
-  --dump-text /tmp/amdtop-screenshot.txt
+  --output /tmp/halotop-portable.png \
+  --dump-text /tmp/halotop-screenshot.txt
 ```
 
 Do not replace the canonical image with this output without explicitly deciding
@@ -144,7 +144,7 @@ to return to font-based terminal-graphics rendering.
 
 Do not commit a generated screenshot without reviewing it.
 
-- [ ] Confirm the generator built the intended amdtop revision.
+- [ ] Confirm the generator built the intended halotop revision.
 - [ ] Confirm it reports an exact 120 × 48 Ghostty grid and the expected font.
 - [ ] Inspect every section for clipped labels, borders, columns, and footer
       controls.
@@ -153,7 +153,7 @@ Do not commit a generated screenshot without reviewing it.
 - [ ] Confirm MEM/SWP blocks remain inside their own rows.
 - [ ] Confirm all four sections are expanded.
 - [ ] Confirm process names contain no private or workload-specific data beyond
-      the intentional `amdtop-gpu-load` helper.
+      the intentional `halotop-gpu-load` helper.
 - [ ] Confirm the image contains no hostname, username, private path, model
       name, logs, or unrelated sensitive process name.
 - [ ] Confirm the PNG mode and dimensions:

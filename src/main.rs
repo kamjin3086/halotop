@@ -113,7 +113,10 @@ fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
                 second.to_string_lossy()
             )),
         },
-        _ => Err("too many options; usage: amdtop [--print [--detail]]".to_string()),
+        _ => Err(format!(
+            "too many options; usage: {} [--print [--detail]]",
+            env!("CARGO_PKG_NAME")
+        )),
     }
 }
 
@@ -125,13 +128,15 @@ fn handle_cli() -> io::Result<bool> {
         Mode::Tui => Ok(false),
         Mode::Help => {
             println!(
-                "amdtop {}\n\nUsage: amdtop [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -V, --version       Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
-                env!("CARGO_PKG_VERSION")
+                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -V, --version       Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+                env!("CARGO_PKG_NAME")
             );
             Ok(true)
         }
         Mode::Version => {
-            println!("amdtop {}", env!("CARGO_PKG_VERSION"));
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(true)
         }
         Mode::Print { detail } => {

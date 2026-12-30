@@ -1,21 +1,21 @@
 [package]
-name = "amdtop"
+name = "halotop"
 version = "0.2.6"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
-description = "A btop/nvitop-style system monitor for AMD GPUs, CPUs, and XDNA NPUs"
-homepage = "https://github.com/lhl/amdtop"
-repository = "https://github.com/lhl/amdtop"
+description = "A btop/nvitop-style system monitor for AMD GPUs, CPUs, and XDNA NPUs (Strix Halo-tuned fork of amdtop)"
+homepage = "https://github.com/kamjin3086/halotop"
+repository = "https://github.com/kamjin3086/halotop"
 readme = "README.md"
 keywords = ["amd", "gpu", "monitoring", "tui", "linux"]
 categories = ["command-line-utilities", "hardware-support"]
 autobins = false
-authors = ["LHL"]
+authors = ["LHL", "kamjin3086"]
 exclude = ["run-dev.sh"]
 
 [[bin]]
-name = "amdtop"
+name = "halotop"
 path = "src/main.rs"
 
 [dependencies]

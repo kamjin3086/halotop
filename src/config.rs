@@ -1,11 +1,11 @@
 //! Persisted UI state (section collapse flags). Stored as JSON under
-//! `$XDG_CONFIG_HOME/amdtop/state.json`, or `~/.config/amdtop/state.json` when
+//! `$XDG_CONFIG_HOME/halotop/state.json`, or `~/.config/halotop/state.json` when
 //! `XDG_CONFIG_HOME` is unset or invalid.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct CollapseState {
@@ -65,11 +65,29 @@ fn state_path_from(
     xdg_config: Option<&std::path::Path>,
     home: Option<&std::path::Path>,
 ) -> Option<PathBuf> {
-    if let Some(xdg_config) = xdg_config.filter(|path| path.is_absolute()) {
-        return Some(xdg_config.join("amdtop/state.json"));
-    }
+    let path = if let Some(xdg_config) = xdg_config.filter(|path| path.is_absolute()) {
+        xdg_config.join("halotop/state.json")
+    } else {
+        home?.join(".config/halotop/state.json")
+    };
+    migrate_legacy_state(&path);
+    Some(path)
+}
 
-    home.map(|home| home.join(".config/amdtop/state.json"))
+/// One-time copy of the pre-rename `amdtop` state file so an upgrade keeps
+/// the saved skin, theme and collapse flags.
+fn migrate_legacy_state(path: &Path) {
+    let Some(config_home) = path.parent().and_then(Path::parent) else {
+        return;
+    };
+    let legacy = config_home.join("amdtop/state.json");
+    if !legacy.exists() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::copy(&legacy, path);
 }
 
 impl CollapseState {
@@ -116,13 +134,13 @@ mod tests {
     #[test]
     fn state_path_prefers_absolute_xdg_config_home() {
         let path = state_path_from(Some(Path::new("/tmp/xdg")), Some(Path::new("/home/test")));
-        assert_eq!(path, Some("/tmp/xdg/amdtop/state.json".into()));
+        assert_eq!(path, Some("/tmp/xdg/halotop/state.json".into()));
     }
 
     #[test]
     fn state_path_falls_back_to_home_for_relative_xdg_path() {
         let path = state_path_from(Some(Path::new("relative")), Some(Path::new("/home/test")));
-        assert_eq!(path, Some("/home/test/.config/amdtop/state.json".into()));
+        assert_eq!(path, Some("/home/test/.config/halotop/state.json".into()));
     }
 
     #[test]
@@ -206,7 +224,7 @@ mod tests {
     #[test]
     fn state_file_is_saved_and_loaded_without_a_leftover_temporary_file() {
         let directory =
-            std::env::temp_dir().join(format!("amdtop-config-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("halotop-config-test-{}", std::process::id()));
         let path = directory.join("state.json");
         let state = super::CollapseState {
             cpu: true,

@@ -37,7 +37,9 @@ impl fmt::Display for KillRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             KillRefusal::Init => write!(f, "refusing to signal init (pid 1)"),
-            KillRefusal::SelfProcess => write!(f, "refusing to signal amdtop itself"),
+            KillRefusal::SelfProcess => {
+                write!(f, "refusing to signal {} itself", env!("CARGO_PKG_NAME"))
+            }
             KillRefusal::NotOwner => write!(f, "only processes you own can be signalled"),
         }
     }
