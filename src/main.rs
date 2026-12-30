@@ -55,7 +55,23 @@ impl SampleClock {
     }
 }
 
-fn main() -> io::Result<()> {
+fn main() {
+    if let Err(error) = try_main() {
+        eprintln!("{}: {error}", env!("CARGO_PKG_NAME"));
+        std::process::exit(exit_code(&error));
+    }
+}
+
+/// 0 success, 2 missing AMD hardware, 3 bad usage, 1 anything else.
+fn exit_code(error: &io::Error) -> i32 {
+    match error.kind() {
+        io::ErrorKind::InvalidInput => 3,
+        io::ErrorKind::Unsupported => 2,
+        _ => 1,
+    }
+}
+
+fn try_main() -> io::Result<()> {
     if handle_cli()? {
         return Ok(());
     }
@@ -90,31 +106,48 @@ fn should_set_no_drop(current: Option<&std::ffi::OsStr>) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Tui,
-    Print { detail: bool },
+    Print { detail: bool, json: bool },
     Help,
     Version,
 }
 
 fn parse_mode(args: &[std::ffi::OsString]) -> Result<Mode, String> {
     let text = |arg: &std::ffi::OsString| arg.to_str().map(str::to_owned);
-    match args {
+    let flags: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            text(arg).ok_or_else(|| format!("non-UTF-8 argument: {}", arg.to_string_lossy()))
+        })
+        .collect::<Result<_, String>>()?;
+    match flags.as_slice() {
         [] => Ok(Mode::Tui),
-        [first] => match text(first).as_deref() {
-            Some("-h" | "--help") => Ok(Mode::Help),
-            Some("-V" | "-v" | "--version") => Ok(Mode::Version),
-            Some("--print") => Ok(Mode::Print { detail: false }),
-            _ => Err(format!("unknown option: {}", first.to_string_lossy())),
-        },
-        [first, second] => match (text(first).as_deref(), text(second).as_deref()) {
-            (Some("--print"), Some("--detail")) => Ok(Mode::Print { detail: true }),
-            _ => Err(format!(
-                "unknown option: {} {}",
-                first.to_string_lossy(),
-                second.to_string_lossy()
-            )),
-        },
+        [one] if one == "-h" || one == "--help" => Ok(Mode::Help),
+        [one] if one == "-v" || one == "-V" || one == "--version" => Ok(Mode::Version),
+        [first, rest @ ..] if first == "--print" => {
+            let mut detail = false;
+            let mut json = false;
+            for flag in rest {
+                match flag.as_str() {
+                    "--detail" => {
+                        if detail {
+                            return Err("duplicate option: --detail".to_string());
+                        }
+                        detail = true;
+                    }
+                    "--json" => {
+                        if json {
+                            return Err("duplicate option: --json".to_string());
+                        }
+                        json = true;
+                    }
+                    other => return Err(format!("unknown option: {other}")),
+                }
+            }
+            Ok(Mode::Print { detail, json })
+        }
+        [one] => Err(format!("unknown option: {one}")),
         _ => Err(format!(
-            "too many options; usage: {} [--print [--detail]]",
+            "too many options; usage: {} [--print [--detail] [--json]]",
             env!("CARGO_PKG_NAME")
         )),
     }
@@ -128,7 +161,7 @@ fn handle_cli() -> io::Result<bool> {
         Mode::Tui => Ok(false),
         Mode::Help => {
             println!(
-                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -v, -V, --version   Print version\n      --print         Print a one-shot plain-text snapshot and exit\n      --print --detail  Include PSS, unit and command line per process",
+                "{} {}\n\nUsage: {} [OPTIONS]\n\nOptions:\n  -h, --help          Print help\n  -v, -V, --version   Print version\n      --print            Print a one-shot plain-text snapshot and exit\n      --print --detail   Include PSS, unit and command line per process\n      --print --json     Emit the snapshot as JSON (schema_version pinned)",
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_NAME")
@@ -139,22 +172,52 @@ fn handle_cli() -> io::Result<bool> {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(true)
         }
-        Mode::Print { detail } => {
-            print_snapshot(detail)?;
+        Mode::Print { detail, json } => {
+            print_snapshot(detail, json)?;
             Ok(true)
         }
     }
 }
 
 /// Sample twice so CPU percent and swap rates have a baseline, then print.
-fn print_snapshot(detail: bool) -> io::Result<()> {
+fn print_snapshot(detail: bool, json: bool) -> io::Result<()> {
+    if !amdgpu_present() {
+        return Err(no_amdgpu_error());
+    }
     configure_backend();
     let mut app = App::init();
     app.sample(Duration::from_secs(1));
     std::thread::sleep(Duration::from_millis(1000));
     app.sample(Duration::from_millis(1000));
-    print!("{}", snapshot::render(&app, detail));
+    print!(
+        "{}",
+        if json {
+            snapshot::render_json(&app, detail)
+        } else {
+            snapshot::render(&app, detail)
+        }
+    );
     Ok(())
+}
+
+/// True when at least one AMD GPU is bound to the amdgpu driver.
+fn amdgpu_present() -> bool {
+    std::fs::read_dir("/sys/class/drm")
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                std::fs::read_to_string(entry.path().join("device/vendor"))
+                    .map(|vendor| vendor.trim() == "0x1002")
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn no_amdgpu_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no AMD GPU (amdgpu) detected; halotop needs the amdgpu kernel driver",
+    )
 }
 
 struct TerminalSession {
@@ -368,6 +431,37 @@ mod tests {
     }
 
     #[test]
+    fn json_flag_combines_with_print_and_detail() {
+        let os = |args: &[&str]| -> Vec<std::ffi::OsString> {
+            args.iter().map(std::ffi::OsString::from).collect()
+        };
+        assert_eq!(
+            parse_mode(&os(&["--print", "--json"])),
+            Ok(Mode::Print {
+                detail: false,
+                json: true
+            })
+        );
+        assert_eq!(
+            parse_mode(&os(&["--print", "--detail", "--json"])),
+            Ok(Mode::Print {
+                detail: true,
+                json: true
+            })
+        );
+        assert_eq!(
+            parse_mode(&os(&["--print", "--json", "--detail"])),
+            Ok(Mode::Print {
+                detail: true,
+                json: true
+            })
+        );
+        assert!(parse_mode(&os(&["--json"])).is_err());
+        assert!(parse_mode(&os(&["--print", "--json", "--json"])).is_err());
+        assert!(parse_mode(&os(&["--print", "--nope"])).is_err());
+    }
+
+    #[test]
     fn cli_modes_cover_tui_print_and_help() {
         let os = |args: &[&str]| -> Vec<std::ffi::OsString> {
             args.iter().copied().map(std::ffi::OsString::from).collect()
@@ -375,11 +469,17 @@ mod tests {
         assert_eq!(parse_mode(&os(&[])), Ok(Mode::Tui));
         assert_eq!(
             parse_mode(&os(&["--print"])),
-            Ok(Mode::Print { detail: false })
+            Ok(Mode::Print {
+                detail: false,
+                json: false
+            })
         );
         assert_eq!(
             parse_mode(&os(&["--print", "--detail"])),
-            Ok(Mode::Print { detail: true })
+            Ok(Mode::Print {
+                detail: true,
+                json: false
+            })
         );
         assert_eq!(parse_mode(&os(&["-h"])), Ok(Mode::Help));
         assert_eq!(parse_mode(&os(&["-v"])), Ok(Mode::Version));

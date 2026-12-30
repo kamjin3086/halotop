@@ -6,6 +6,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
+
 use crate::app::{App, GpuDevice};
 use crate::processes::{self, ProcRow};
 use crate::ui::processes::fmt_kib;
@@ -307,6 +309,328 @@ fn unix_utc(secs: u64) -> (u64, u64, u64, u64, u64) {
     (month, remaining + 1, hh, mm, ss)
 }
 
+/// Machine-readable twin of [`render`]: same data with bytes as integers
+/// and `null` for unknown. `schema_version` pins the shape for consumers;
+/// breaking changes bump it (see docs/agent-query.md).
+pub fn render_json(app: &App, detail: bool) -> String {
+    let mut text = serde_json::to_string_pretty(&snapshot_json(app, detail))
+        .unwrap_or_else(|_| "{\"schema_version\": 1}".to_string());
+    text.push('\n');
+    text
+}
+
+#[derive(Serialize)]
+struct SnapshotJson {
+    schema_version: u8,
+    tool: &'static str,
+    version: &'static str,
+    timestamp: TimestampJson,
+    cpu: CpuJson,
+    mem: MemJson,
+    tmpfs: Vec<MountJson>,
+    psi10_pct: Option<f64>,
+    swap: SwapJson,
+    gpu: Vec<GpuJson>,
+    npu: Option<NpuJson>,
+    procs_top: usize,
+    processes: Vec<ProcJson>,
+}
+
+#[derive(Serialize)]
+struct TimestampJson {
+    epoch: u64,
+    utc: String,
+}
+
+#[derive(Serialize)]
+struct CpuJson {
+    model: String,
+    busy_pct: Option<f64>,
+    idle_pct: Option<f64>,
+    load1: f64,
+    load5: f64,
+    load15: f64,
+    freq_ghz: Option<f64>,
+    temp_c: Option<u32>,
+    power_w: Option<u32>,
+    cores: Vec<CoreJson>,
+}
+
+#[derive(Serialize)]
+struct CoreJson {
+    id: usize,
+    busy_pct: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct MemJson {
+    total_bytes: u64,
+    used_bytes: u64,
+    avail_bytes: u64,
+    used_pct: f64,
+    shared_bytes: Option<u64>,
+    cache_bytes: Option<u64>,
+    dirty_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct MountJson {
+    mount: &'static str,
+    used_bytes: u64,
+    total_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct SwapJson {
+    present: bool,
+    total_bytes: u64,
+    used_bytes: u64,
+    used_pct: Option<f64>,
+    in_kbps: Option<u64>,
+    out_kbps: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct GpuJson {
+    index: usize,
+    name: String,
+    status: &'static str,
+    util_pct: Option<f64>,
+    temp_c: Option<u32>,
+    power_w: Option<u32>,
+    vram_used_bytes: Option<u64>,
+    vram_total_bytes: Option<u64>,
+    vram_free_bytes: Option<u64>,
+    gtt_used_bytes: Option<u64>,
+    gtt_total_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct NpuJson {
+    name: String,
+    telemetry: bool,
+    util_pct: f64,
+    clients: usize,
+    mem_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct ProcJson {
+    pid: i32,
+    name: String,
+    sum_bytes: u64,
+    rss_bytes: u64,
+    cpu_pct: Option<f32>,
+    gtt_bytes: Option<u64>,
+    vram_bytes: Option<u64>,
+    swap_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<ProcDetailJson>,
+}
+
+#[derive(Serialize)]
+struct ProcDetailJson {
+    pss_bytes: Option<u64>,
+    unit: String,
+    cmd: String,
+}
+
+fn snapshot_json(app: &App, detail: bool) -> SnapshotJson {
+    let m = &app.mem;
+    let epoch = epoch_secs();
+    let sensors = app
+        .active_apps()
+        .find(|a| a.device_info.is_apu)
+        .and_then(|a| a.stat.sensors.as_ref());
+    let cpu = CpuJson {
+        model: app.cpu_model.clone(),
+        busy_pct: app.cpu.cpu_percent,
+        idle_pct: app.cpu.cpu_percent.map(|busy| 100.0 - busy),
+        load1: m.load1,
+        load5: m.load5,
+        load15: m.load15,
+        freq_ghz: sensors
+            .and_then(|s| s.all_cpu_core_freq_info.iter().map(|core| core.cur).max())
+            .filter(|freq| *freq > 0)
+            .map(|freq| f64::from(freq) / 1000.0),
+        temp_c: sensors
+            .and_then(|s| s.tctl)
+            .map(|tctl| (tctl / 1000) as u32),
+        power_w: sensors
+            .and_then(|s| s.average_power.as_ref())
+            .map(|power| power.value),
+        cores: app
+            .cpu
+            .cores
+            .iter()
+            .map(|core| CoreJson {
+                id: core.id,
+                busy_pct: core.percent,
+            })
+            .collect(),
+    };
+    let mem = MemJson {
+        total_bytes: m.mem_total_kb * 1024,
+        used_bytes: m.mem_total_kb.saturating_sub(m.available().unwrap_or(0)) * 1024,
+        avail_bytes: m.available().unwrap_or(m.mem_avail_kb) * 1024,
+        used_pct: m.mem_used_pct(),
+        shared_bytes: m.shared_kb.map(|kb| kb * 1024),
+        cache_bytes: m.cached_kb.map(|kb| kb * 1024),
+        dirty_bytes: m.dirty_kb.map(|kb| kb * 1024),
+    };
+    let tmpfs = [("/tmp", m.activity.tmp), ("/dev/shm", m.activity.shm)]
+        .into_iter()
+        .filter_map(|(mount, usage)| {
+            usage.map(|(used, total)| MountJson {
+                mount,
+                used_bytes: used * 1024,
+                total_bytes: total * 1024,
+            })
+        })
+        .collect();
+    let swap = SwapJson {
+        present: m.has_swap_info,
+        total_bytes: m.swap_total_kb * 1024,
+        used_bytes: m.swap_total_kb.saturating_sub(m.swap_free_kb) * 1024,
+        used_pct: m.has_swap_info.then(|| m.swap_used_pct()),
+        in_kbps: m.activity.swap_kbps.map(|(i, _)| i),
+        out_kbps: m.activity.swap_kbps.map(|(_, o)| o),
+    };
+    let gpu = app
+        .gpus
+        .iter()
+        .enumerate()
+        .map(|(index, device)| {
+            let name = device.device_path.device_name.clone();
+            let Some(a) = device.app.as_ref().filter(|_| !device.is_sleeping()) else {
+                return GpuJson {
+                    index,
+                    name,
+                    status: if device.is_sleeping() {
+                        "sleeping"
+                    } else {
+                        "telemetry unavailable"
+                    },
+                    util_pct: None,
+                    temp_c: None,
+                    power_w: None,
+                    vram_used_bytes: None,
+                    vram_total_bytes: None,
+                    vram_free_bytes: None,
+                    gtt_used_bytes: None,
+                    gtt_total_bytes: None,
+                };
+            };
+            let pools = &a.stat.vram_usage.0;
+            let (vram_used, vram_total) = crate::app::gpu_pool(&pools.vram);
+            let (gtt_used, gtt_total) = crate::app::gpu_pool(&pools.gtt);
+            GpuJson {
+                index,
+                name,
+                status: "active",
+                util_pct: a.stat.activity.gfx.map(f64::from),
+                temp_c: a
+                    .stat
+                    .sensors
+                    .as_ref()
+                    .and_then(|s| s.edge_temp.as_ref())
+                    .map(|temp| temp.current as u32),
+                power_w: a
+                    .stat
+                    .sensors
+                    .as_ref()
+                    .and_then(|s| s.any_hwmon_power())
+                    .map(|power| power.value),
+                vram_used_bytes: (vram_total > 0).then_some(vram_used),
+                vram_total_bytes: (vram_total > 0).then_some(vram_total),
+                vram_free_bytes: (vram_total > 0).then(|| vram_total.saturating_sub(vram_used)),
+                gtt_used_bytes: (gtt_total > 0).then_some(gtt_used),
+                gtt_total_bytes: (gtt_total > 0).then_some(gtt_total),
+            }
+        })
+        .collect();
+    let npu = app.npu_info.as_ref().map(|info| NpuJson {
+        name: info.name.trim_start_matches("NPU ").to_string(),
+        telemetry: info.fdinfo_supported,
+        util_pct: app.hist_npu.latest() as f64,
+        clients: app
+            .active_apps()
+            .map(|a| a.stat.xdna_fdinfo.proc_usage.len())
+            .sum(),
+        mem_bytes: app
+            .active_apps()
+            .flat_map(|a| &a.stat.xdna_fdinfo.proc_usage)
+            .map(|p| p.usage.total_memory)
+            .sum(),
+    });
+    let limit = if detail { 20 } else { 10 };
+    let processes = app
+        .proc_rows
+        .iter()
+        .take(limit)
+        .map(|row| ProcJson {
+            pid: row.pid,
+            name: row.name.clone(),
+            sum_bytes: row.total_kb() * 1024,
+            rss_bytes: row.mem_kb * 1024,
+            cpu_pct: row.cpu_percent,
+            gtt_bytes: row.gtt_kb().map(|kb| kb * 1024),
+            vram_bytes: row.vram_kb().map(|kb| kb * 1024),
+            swap_bytes: row.swap_kb * 1024,
+            detail: detail
+                .then(|| {
+                    processes::collect_detail(row.pid).map(|detail| ProcDetailJson {
+                        pss_bytes: detail.pss_kb.map(|kb| kb * 1024),
+                        unit: detail.unit,
+                        cmd: detail.cmd,
+                    })
+                })
+                .flatten(),
+        })
+        .collect();
+    SnapshotJson {
+        schema_version: 1,
+        tool: env!("CARGO_PKG_NAME"),
+        version: env!("CARGO_PKG_VERSION"),
+        timestamp: TimestampJson {
+            epoch,
+            utc: iso_utc(epoch),
+        },
+        cpu,
+        mem,
+        tmpfs,
+        psi10_pct: m.activity.psi10,
+        swap,
+        gpu,
+        npu,
+        procs_top: limit,
+        processes,
+    }
+}
+
+/// ISO-8601 UTC timestamp (years from the days algorithm, leap-safe).
+fn iso_utc(epoch: u64) -> String {
+    let days = (epoch / 86400) as i64;
+    let secs = epoch % 86400;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +693,48 @@ mod tests {
         assert!(text.contains("pss="), "{text}");
         assert!(text.contains("cmd="), "{text}");
         assert!(text.contains("procs top 20"), "{text}");
+    }
+
+    /// The JSON mirror must be machine-readable: bytes as integers, nulls for
+    /// unknown, schema version pinned for consumers.
+    #[test]
+    fn json_snapshot_is_machine_readable_with_byte_units() {
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&test_app(), false)).expect("valid JSON");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["tool"], "halotop");
+        assert_eq!(value["mem"]["total_bytes"], 32i64 << 30);
+        assert_eq!(value["mem"]["used_bytes"], 12i64 << 30);
+        assert_eq!(value["tmpfs"][0]["mount"], "/tmp");
+        assert_eq!(value["tmpfs"][0]["used_bytes"], 6i64 << 30);
+        assert_eq!(value["swap"]["present"], true);
+        assert_eq!(value["swap"]["used_bytes"], 1i64 << 30);
+        assert_eq!(value["gpu"], serde_json::json!([]));
+        assert!(value["npu"].is_null());
+        let proc = &value["processes"][0];
+        assert_eq!(proc["pid"], 424242);
+        assert_eq!(proc["name"], "snapshot-fixture");
+        assert_eq!(proc["sum_bytes"], 512i64 << 20);
+        assert!(proc["gtt_bytes"].is_null());
+        assert!(proc.get("detail").is_none());
+    }
+
+    #[test]
+    fn json_detail_adds_per_process_fields() {
+        let mut app = test_app();
+        app.proc_rows[0].pid = std::process::id() as i32;
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&app, true)).expect("valid JSON");
+        let detail = &value["processes"][0]["detail"];
+        assert!(detail["cmd"].as_str().is_some_and(|cmd| !cmd.is_empty()));
+        assert!(detail.get("pss_bytes").is_some());
+    }
+
+    #[test]
+    fn iso_utc_matches_known_timestamps() {
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(1709164800), "2024-02-29T00:00:00Z");
+        assert_eq!(iso_utc(1767062691), "2025-12-30T02:44:51Z");
     }
 
     #[test]

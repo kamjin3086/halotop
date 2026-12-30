@@ -65,6 +65,30 @@ fn amdgpu_present() -> bool {
 }
 
 #[test]
+fn unknown_options_exit_with_the_usage_code() {
+    let output = halotop()
+        .arg("--bogus")
+        .output()
+        .expect("failed to run halotop --bogus");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option"));
+}
+
+#[test]
+fn missing_amd_gpu_exits_with_the_hardware_code() {
+    if amdgpu_present() {
+        eprintln!("skipping: AMD GPU present, the hardware-missing path is unreachable here");
+        return;
+    }
+    let output = halotop()
+        .arg("--print")
+        .output()
+        .expect("failed to run halotop --print");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no AMD GPU"));
+}
+
+#[test]
 fn print_emits_a_compact_snapshot() {
     if !amdgpu_present() {
         eprintln!("skipping: no AMD GPU (vendor 0x1002) on this host");
